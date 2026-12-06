@@ -1,0 +1,17 @@
+{
+  "name": "LynxServe",
+  "short_name": "LynxServe",
+  "description": "Bestell- und Kassenverwaltung für Dorfkneipe und Vereinsheim.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#10245f",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

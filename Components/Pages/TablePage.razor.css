@@ -1,0 +1,143 @@
+.table-page-title {
+    margin-bottom: 0.5rem;
+}
+
+.table-ordering-layout {
+    display: grid;
+    grid-template-rows: minmax(9rem, 2fr) minmax(0, 3fr);
+    gap: 0.75rem;
+    height: calc(100dvh - 10rem);
+    min-height: 18rem;
+}
+
+.table-ordering-layout.payment-mode {
+    grid-template-rows: minmax(0, 1fr);
+}
+
+.table-orders-panel,
+.table-products-panel {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.75rem;
+    border: 1px solid #dee2e6;
+    border-radius: 0.5rem;
+    background-color: #fff;
+}
+
+.orders-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.orders-panel-header h3 {
+    margin: 0;
+}
+
+.orders-panel-header .btn {
+    flex: 0 0 auto;
+}
+
+.orders-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: 0.75rem -0.75rem -0.75rem;
+    padding: 0.5rem 0.75rem 0.75rem;
+    border-top: 1px solid #dee2e6;
+    background-color: #fff;
+}
+
+.table-products-panel {
+    display: flex;
+    flex-direction: column;
+}
+
+.table-products-panel .nav-tabs {
+    flex: 0 0 auto;
+}
+
+.product-catalog {
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 0.25rem;
+}
+
+@media (max-width: 640.98px) {
+    .orders-panel-header {
+        gap: 0.5rem;
+    }
+
+    .orders-panel-header h3 {
+        font-size: 1rem;
+    }
+
+    .orders-panel-header .btn {
+        padding: 0.375rem 0.75rem;
+    }
+}
+
+@media (max-height: 560px) {
+    .table-ordering-layout {
+        height: calc(100dvh - 8rem);
+        min-height: 0;
+    }
+}
+
+@media (max-width: 640.98px) {
+    .table-ordering-layout {
+        height: calc(100dvh - 7.5rem - env(safe-area-inset-bottom));
+        min-height: 0;
+    }
+
+    .table-ordering-layout.payment-mode {
+        display: block;
+        height: auto;
+        min-height: 0;
+        padding-bottom: 18rem; /* Platz für Tastatur + Button */
+    }
+
+    .table-ordering-layout.payment-mode .table-orders-panel {
+        overflow: visible;
+    }
+
+    .table-products-panel {
+        overflow: hidden;
+    }
+
+    .table-products-panel .nav-tabs {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .table-products-panel .nav-tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+    .table-products-panel .nav-tabs .nav-link {
+        font-size: 0.85rem;
+        padding: 0.4rem 0.6rem;
+        white-space: nowrap;
+    }
+
+    .product-catalog {
+        flex: 1;
+    }
+
+    .product-catalog > .row.product-grid-fill {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-rows: minmax(7rem, 1fr);
+        height: 100%;
+        margin: 0;
+        gap: 0.75rem;
+    }
+
+    .product-catalog > .row.product-grid-fill > .col {
+        width: auto;
+        padding: 0;
+    }
+}

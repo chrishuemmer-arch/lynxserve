@@ -1,0 +1,56 @@
+@inject AdminAccessService AdminAccess
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@if (allowed)
+{
+    @ChildContent
+}
+else if (!denied)
+{
+    <p class="text-muted p-3">Anmeldung wird geprüft...</p>
+}
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool allowed;
+    private bool denied;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        await AdminAccess.LoadAsync();
+        if (AdminAccess.IsAuthenticated)
+        {
+            allowed = true;
+            await SaveLastPageAsync();
+        }
+        else
+        {
+            denied = true;
+            Nav.NavigateTo("", replace: true);
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task SaveLastPageAsync()
+    {
+        var remember = await JS.InvokeAsync<string?>("lynxServe.getLocalValue", "lynxServe.rememberAdminPage");
+        if (remember != "true")
+        {
+            return;
+        }
+
+        var path = new Uri(Nav.Uri).AbsolutePath;
+        if (AdminPages.IsAdminPage(path))
+        {
+            await JS.InvokeVoidAsync("lynxServe.setLocalValue", "lynxServe.lastAdminPage", path);
+        }
+    }
+}

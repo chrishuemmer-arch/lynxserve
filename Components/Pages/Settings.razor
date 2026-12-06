@@ -1,0 +1,604 @@
+@page "/settings"
+@inject PrinterService Printers
+@inject AppSettingsService AppSettings
+@inject IConfiguration Config
+@inject IJSRuntime JS
+
+<PageTitle>Einstellungen - LynxServe</PageTitle>
+
+<AdminGate>
+
+<h1>Einstellungen</h1>
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="card h-100"><div class="card-body">
+            <h5 class="card-title">Drucker</h5>
+            <p class="text-muted small">Konfiguration für Küchen- und Thekendrucker.</p>
+            
+            <h6 class="mt-3 mb-2">Küchen-Drucker</h6>
+            <p class="text-muted small">Erhält bei jeder abgeschlossenen Bestellung einen Bestellbon (ESC/POS, Port 9100).</p>
+            <p class="mb-2"><strong>Aktuell aktiv:</strong> <code>@savedKitchen</code></p>
+            <div class="row g-2 align-items-end">
+                <div class="col-8">
+                    <label class="form-label" for="kitchenIp">IP-Adresse</label>
+                    <input id="kitchenIp" class="form-control" placeholder="z. B. 192.168.2.50" @bind="kitchenIp" @onkeydown="(e) => HandleEnterKey(e, SaveAsync)" />
+                </div>
+                <div class="col-4">
+                    <label class="form-label" for="kitchenPort">Port</label>
+                    <input id="kitchenPort" class="form-control" type="number" @bind="kitchenPort" @onkeydown="(e) => HandleEnterKey(e, SaveAsync)"
+                           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+                </div>
+            </div>
+            <div class="d-flex gap-2 mt-2">
+                <button class="btn btn-primary" @onclick="SaveAsync" disabled="@saving">Speichern</button>
+                <button class="btn btn-outline-secondary" @onclick="() => TestPrintAsync(PrinterService.PrinterKind.Kitchen)"
+                        disabled="@(testBusy || string.IsNullOrWhiteSpace(kitchenIp))">
+                    Testdruck
+                </button>
+            </div>
+            @if (!string.IsNullOrEmpty(kitchenMessage))
+            {
+                <div class="alert @(kitchenOk ? "alert-success" : "alert-danger") py-2 mt-2 mb-0">@kitchenMessage</div>
+            }
+            
+            <hr class="my-3" />
+            
+            <h6 class="mt-3 mb-2">Theken-Drucker</h6>
+            <p class="text-muted small">Reserviert für die Theke (z. B. Kundenbons). Aktuell nur Konfiguration + Testdruck.</p>
+            <p class="mb-2"><strong>Aktuell aktiv:</strong> <code>@savedCounter</code></p>
+            <div class="row g-2 align-items-end">
+                <div class="col-8">
+                    <label class="form-label" for="counterIp">IP-Adresse</label>
+                    <input id="counterIp" class="form-control" placeholder="z. B. 192.168.2.51" @bind="counterIp" @onkeydown="(e) => HandleEnterKey(e, SaveAsync)" />
+                </div>
+                <div class="col-4">
+                    <label class="form-label" for="counterPort">Port</label>
+                    <input id="counterPort" class="form-control" type="number" @bind="counterPort" @onkeydown="(e) => HandleEnterKey(e, SaveAsync)"
+                           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+                </div>
+            </div>
+            <div class="d-flex gap-2 mt-2">
+                <button class="btn btn-primary" @onclick="SaveAsync" disabled="@saving">Speichern</button>
+                <button class="btn btn-outline-secondary" @onclick="() => TestPrintAsync(PrinterService.PrinterKind.Counter)"
+                        disabled="@(testBusy || string.IsNullOrWhiteSpace(counterIp))">
+                    Testdruck
+                </button>
+            </div>
+            @if (!string.IsNullOrEmpty(counterMessage))
+            {
+                <div class="alert @(counterOk ? "alert-success" : "alert-danger") py-2 mt-2 mb-0">@counterMessage</div>
+            }
+        </div></div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100"><div class="card-body">
+            <h5 class="card-title">Kellner</h5>
+            <p class="text-muted small">Einstellungen für Kellner-Benachrichtigungen und Bargeld-Management.</p>
+            
+            <h6 class="mt-3 mb-2">Bargeld-Limit</h6>
+            <p class="text-muted small">Maximaler Bargeldbestand pro Kellner, bevor eine Warnung angezeigt wird. 0 = deaktiviert.</p>
+            <div class="d-flex align-items-center gap-3">
+                <input type="number" class="form-control" style="width: 150px;" @bind="maxCashPerWaiter" min="0" step="10" @onkeydown="(e) => HandleEnterKey(e, SaveMaxCashPerWaiterAsync)" />
+                <button class="btn btn-primary" @onclick="SaveMaxCashPerWaiterAsync" disabled="@saving">Speichern</button>
+                @if (!string.IsNullOrEmpty(maxCashMessage))
+                {
+                    <span class="small @(maxCashOk ? "text-success" : "text-danger")">@maxCashMessage</span>
+                }
+            </div>
+            
+            <hr class="my-3" />
+            
+            <h6 class="mt-3 mb-2">Benachrichtigung</h6>
+            <p class="text-muted small">Akustische Benachrichtigung, wenn eine Bestellung fertig ist. Nur der Kellner, der die Bestellung aufgegeben hat, hört den Ton.</p>
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="enableOrderReadySound" @bind="enableOrderReadySound" @bind:after="SaveEnableOrderReadySoundAsync" />
+                <label class="form-check-label" for="enableOrderReadySound">
+                    Ton bei fertiger Bestellung aktivieren
+                </label>
+            </div>
+            @if (!string.IsNullOrEmpty(orderReadySoundMessage))
+            {
+                <div class="alert @(orderReadySoundOk ? "alert-success" : "alert-danger") py-2 mb-0">@orderReadySoundMessage</div>
+            }
+        </div></div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100"><div class="card-body">
+            <h5 class="card-title">Server</h5>
+            <p class="text-muted small">Port, unter dem LynxServe erreichbar ist. Leer = Standard (launchSettings). Wirkt erst nach einem Neustart der App.</p>
+            <p class="mb-2"><strong>Aktuell aktiv:</strong> <code>@activeUrls</code></p>
+            <div class="row g-2 align-items-end">
+                <div class="col-8">
+                    <label class="form-label" for="serverPort">Port</label>
+                    <input id="serverPort" class="form-control" type="number" min="1" max="65535"
+                           placeholder="z. B. 8080" @bind="serverPort" @onkeydown="(e) => HandleEnterKey(e, SavePortAsync)"
+                           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+                </div>
+            </div>
+            <div class="d-flex gap-2 mt-3">
+                <button class="btn btn-primary" @onclick="SavePortAsync" disabled="@saving">Speichern</button>
+            </div>
+            @if (!string.IsNullOrEmpty(portMessage))
+            {
+                <div class="alert @(portOk ? "alert-success" : "alert-danger") py-2 mt-2 mb-0">@portMessage</div>
+            }
+        </div></div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100"><div class="card-body">
+            <h5 class="card-title">Anzeige</h5>
+            <p class="text-muted small">Optionen für die Tischauswahl.</p>
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="showCounter" @bind="showCounterButton"
+                       @bind:after="SaveCounterButtonAsync" />
+                <label class="form-check-label" for="showCounter">Theke-Button in der Tischauswahl anzeigen</label>
+            </div>
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="showOwnerColor" @bind="showOwnerColor"
+                       @bind:after="SaveOwnerColorAsync" />
+                <label class="form-check-label" for="showOwnerColor">
+                    Kellnerfarbe auf belegten Tischen (Gradient)
+                </label>
+            </div>
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="restrictClose" @bind="restrictClose"
+                       @bind:after="SaveRestrictCloseAsync" />
+                <label class="form-check-label" for="restrictClose">
+                    Nur zuständiger Kellner (oder Admin) darf Tisch abschließen
+                </label>
+            </div>
+            @if (!string.IsNullOrEmpty(displayMessage))
+            {
+                <div class="alert @(displayOk ? "alert-success" : "alert-danger") py-2 mt-2 mb-0">@displayMessage</div>
+            }
+        </div></div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100"><div class="card-body">
+            <h5 class="card-title">Firmenfarbe</h5>
+            <p class="text-muted small">Hauptfarbe der App (Bootstrap-Blau wird überschrieben).</p>
+            <div class="d-flex align-items-center gap-3">
+                <input type="color" class="form-control form-control-color" id="companyColor" @bind="companyColor" style="width: 3rem; height: 3rem;" />
+                <button class="btn btn-primary" @onclick="SaveCompanyColorAsync" disabled="@saving">Speichern</button>
+                <button class="btn btn-outline-secondary" @onclick="ResetCompanyColor" disabled="@saving">Standard wiederherstellen</button>
+                @if (!string.IsNullOrEmpty(companyMessage))
+                {
+                    <span class="small @(companyOk ? "text-success" : "text-danger")">@companyMessage</span>
+                }
+            </div>
+        </div></div>
+    </div>
+    <div class="col-12">
+        <div class="card"><div class="card-body">
+            <h5 class="card-title">Küchenbon Schriftgröße</h5>
+            <p class="text-muted small">Größe der Artikel-Namen auf den Küchenbons. Größere Schrift ist besser lesbar, verbraucht aber mehr Platz.</p>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="kitchenSlipLargeFont" @bind="kitchenSlipLargeFont" @bind:after="SaveKitchenSlipLargeFontAsync" />
+                <label class="form-check-label" for="kitchenSlipLargeFont">
+                    Artikel-Namen in doppelter Größe
+                </label>
+            </div>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="kitchenSlipReadyExtraMargin" @bind="kitchenSlipReadyExtraMargin" @bind:after="SaveKitchenSlipReadyExtraMarginAsync" />
+                <label class="form-check-label" for="kitchenSlipReadyExtraMargin">
+                    Mini-Bons: Extra Papier am Ende (zum Abreißen)
+                </label>
+            </div>
+            @if (!string.IsNullOrEmpty(kitchenSlipMessage))
+            {
+                <div class="alert @(kitchenSlipOk ? "alert-success" : "alert-danger") py-2 mb-0">@kitchenSlipMessage</div>
+            }
+            <div class="mt-3 d-flex flex-wrap gap-3">
+                <div class="p-2 border rounded bg-light" style="width: 300px;">
+                    <div class="text-center fw-bold mb-2">Vorschau Küchenbon</div>
+                    <div class="text-center small mb-1">TISCH 5</div>
+                    <div class="text-center small mb-1">03.12.2026 14:41</div>
+                    <div class="text-center small mb-2">von Kellner</div>
+                    <hr class="my-1" />
+                    @if (kitchenSlipLargeFont)
+                    {
+                        <div class="fw-bold" style="font-size: 1.4em;">Schnitzel</div>
+                        <div class="small ms-2">mit Pommes</div>
+                        <div class="small ms-2">W: extra scharf</div>
+                        <div class="mt-1"></div>
+                        <div class="fw-bold" style="font-size: 1.4em;">Cola</div>
+                        <div class="mt-1"></div>
+                    }
+                    else
+                    {
+                        <div>Schnitzel</div>
+                        <div class="small ms-2">mit Pommes</div>
+                        <div class="small ms-2">W: extra scharf</div>
+                        <div class="mt-1"></div>
+                        <div>Cola</div>
+                        <div class="mt-1"></div>
+                    }
+                    <hr class="my-1" />
+                </div>
+                <div class="p-2 border rounded bg-light" style="width: 300px;">
+                    <div class="text-center fw-bold mb-2">Vorschau Mini-Bon</div>
+                    @if (kitchenSlipLargeFont)
+                    {
+                        <div class="fw-bold" style="font-size: 1.4em;">TISCH 5</div>
+                        <div class="fw-bold" style="font-size: 1.4em;">Schnitzel</div>
+                        <div class="small">mit Pommes</div>
+                        <div class="small">W: extra scharf</div>
+                        <div class="small text-muted mt-1">14:52</div>
+                    }
+                    else
+                    {
+                        <div class="fw-bold">TISCH 5</div>
+                        <div class="fw-bold">Schnitzel</div>
+                        <div class="small">mit Pommes</div>
+                        <div class="small">W: extra scharf</div>
+                        <div class="small text-muted mt-1">14:52</div>
+                    }
+                    @if (kitchenSlipReadyExtraMargin)
+                    {
+                        <div class="mt-2" style="height: 40px; border-top: 1px dashed #ccc;"></div>
+                        <div class="text-center small text-muted">(Extra Papier zum Abreißen)</div>
+                    }
+                </div>
+            </div>
+        </div></div>
+    </div>
+</div>
+
+</AdminGate>
+
+@code {
+    private string? kitchenIp;
+    private string? counterIp;
+    private int kitchenPort = 9100;
+    private int counterPort = 9100;
+    private int? serverPort;
+    private string activeUrls = string.Empty;
+    private string savedKitchen = "nicht konfiguriert";
+    private string savedCounter = "nicht konfiguriert";
+    private bool saving;
+    private bool testBusy;
+    private bool kitchenOk;
+    private bool counterOk;
+    private bool portOk;
+    private string? kitchenMessage;
+    private string? counterMessage;
+    private string? portMessage;
+    private string? displayMessage;
+    private bool displayOk;
+    private bool showCounterButton;
+    private bool showOwnerColor;
+    private bool restrictClose;
+    private string? companyColor = "#0d6efd";
+    private bool companyOk;
+    private string? companyMessage;
+    private bool kitchenSlipLargeFont = true;
+    private bool kitchenSlipReadyExtraMargin;
+    private bool kitchenSlipOk;
+    private string? kitchenSlipMessage;
+    private decimal maxCashPerWaiter;
+    private bool maxCashOk;
+    private string? maxCashMessage;
+    private bool enableOrderReadySound = true;
+    private bool orderReadySoundOk;
+    private string? orderReadySoundMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var kitchen = await Printers.GetKitchenEndpointAsync();
+        var counter = await Printers.GetCounterEndpointAsync();
+        kitchenIp = kitchen.Ip;
+        kitchenPort = kitchen.Port;
+        counterIp = counter.Ip;
+        counterPort = counter.Port;
+        serverPort = await AppSettings.GetPortAsync();
+        showCounterButton = await AppSettings.GetShowCounterButtonAsync();
+        showOwnerColor = await AppSettings.GetShowTableOwnerColorAsync();
+        restrictClose = await AppSettings.GetRestrictTableCloseToOwnerAsync();
+        companyColor = await AppSettings.GetCompanyColorAsync() ?? "#0d6efd";
+        kitchenSlipLargeFont = await AppSettings.GetKitchenSlipLargeFontAsync();
+        var extraMargin = await AppSettings.GetKitchenSlipReadyExtraMarginAsync();
+        kitchenSlipReadyExtraMargin = extraMargin ?? !kitchenSlipLargeFont;
+        maxCashPerWaiter = await AppSettings.GetMaxCashPerWaiterAsync() ?? 0;
+        enableOrderReadySound = await AppSettings.GetEnableOrderReadySoundAsync();
+        activeUrls = BuildReachableUrls(Config["urls"]);
+        savedKitchen = FormatEndpoint(kitchenIp, kitchenPort);
+        savedCounter = FormatEndpoint(counterIp, counterPort);
+    }
+
+    private static string BuildReachableUrls(string? urls)
+    {
+        var first = urls?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+        if (string.IsNullOrEmpty(first) || !Uri.TryCreate(first, UriKind.Absolute, out var uri))
+        {
+            return urls ?? "Standard";
+        }
+
+        var addresses = GetLanAddresses();
+
+        var port = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
+        return string.Join(", ", addresses.Select(ip => $"{uri.Scheme}://{ip}{port}"));
+    }
+
+    private static List<string> GetLanAddresses()
+    {
+        // Nur Schnittstellen mit Default-Gateway (also das echte LAN) – virtuelle
+        // Adapter (Hyper-V, WSL, VPN) haben i. d. R. keinen Gateway.
+        var lanInterfaces = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up
+                && n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+            .Where(n => n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork))
+            .ToList();
+
+        var addresses = lanInterfaces
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Where(u => u.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+                && !System.Net.IPAddress.IsLoopback(u.Address)
+                && !u.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+            .Select(u => u.Address.ToString())
+            .Distinct()
+            .ToList();
+
+        if (addresses.Count == 0)
+        {
+            addresses.Add("localhost");
+        }
+
+        return addresses;
+    }
+
+    private async Task SaveAsync()
+    {
+        saving = true;
+        kitchenMessage = null;
+        counterMessage = null;
+        try
+        {
+            await Printers.SaveEndpointsAsync(
+                new PrinterService.PrinterEndpoint(kitchenIp, kitchenPort),
+                new PrinterService.PrinterEndpoint(counterIp, counterPort));
+            kitchenOk = true;
+            counterOk = true;
+            kitchenMessage = "Einstellungen gespeichert.";
+            counterMessage = "Einstellungen gespeichert.";
+            savedKitchen = FormatEndpoint(kitchenIp, kitchenPort);
+            savedCounter = FormatEndpoint(counterIp, counterPort);
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private static string FormatEndpoint(string? ip, int port) =>
+        string.IsNullOrWhiteSpace(ip) ? "nicht konfiguriert" : $"{ip.Trim()}:{port}";
+
+    private async Task SavePortAsync()
+    {
+        saving = true;
+        portMessage = null;
+        try
+        {
+            if (serverPort is < 1 or > 65535)
+            {
+                portOk = false;
+                portMessage = "Port muss zwischen 1 und 65535 liegen.";
+                return;
+            }
+
+            await AppSettings.SetPortAsync(serverPort);
+            portOk = true;
+            portMessage = "Port gespeichert. Wirkt nach einem Neustart der App.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task SaveCounterButtonAsync()
+    {
+        displayMessage = null;
+        try
+        {
+            await AppSettings.SetShowCounterButtonAsync(showCounterButton);
+            displayOk = true;
+            displayMessage = "Gespeichert.";
+        }
+        catch
+        {
+            displayOk = false;
+            displayMessage = "Speichern fehlgeschlagen.";
+        }
+    }
+
+    private async Task SaveOwnerColorAsync()
+    {
+        displayMessage = null;
+        try
+        {
+            await AppSettings.SetShowTableOwnerColorAsync(showOwnerColor);
+            displayOk = true;
+            displayMessage = "Gespeichert.";
+        }
+        catch
+        {
+            displayOk = false;
+            displayMessage = "Speichern fehlgeschlagen.";
+        }
+    }
+
+    private async Task SaveRestrictCloseAsync()
+    {
+        displayMessage = null;
+        try
+        {
+            await AppSettings.SetRestrictTableCloseToOwnerAsync(restrictClose);
+            displayOk = true;
+            displayMessage = "Gespeichert.";
+        }
+        catch
+        {
+            displayOk = false;
+            displayMessage = "Speichern fehlgeschlagen.";
+        }
+    }
+
+    private async Task SaveCompanyColorAsync()
+    {
+        companyMessage = null;
+        saving = true;
+        try
+        {
+            await AppSettings.SetCompanyColorAsync(companyColor);
+            await JS.InvokeVoidAsync("lynxServe.setCompanyColor", companyColor ?? "#0d6efd");
+            companyOk = true;
+            companyMessage = "Gespeichert.";
+        }
+        catch
+        {
+            companyOk = false;
+            companyMessage = "Speichern fehlgeschlagen.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task ResetCompanyColor()
+    {
+        companyColor = "#0d6efd";
+        companyMessage = null;
+        saving = true;
+        try
+        {
+            await AppSettings.SetCompanyColorAsync(null);
+            await JS.InvokeVoidAsync("lynxServe.setCompanyColor", "#0d6efd");
+            companyOk = true;
+            companyMessage = "Standard wiederhergestellt.";
+        }
+        catch
+        {
+            companyOk = false;
+            companyMessage = "Speichern fehlgeschlagen.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task SaveKitchenSlipLargeFontAsync()
+    {
+        kitchenSlipMessage = null;
+        try
+        {
+            await AppSettings.SetKitchenSlipLargeFontAsync(kitchenSlipLargeFont);
+            kitchenSlipOk = true;
+            kitchenSlipMessage = "Gespeichert.";
+        }
+        catch
+        {
+            kitchenSlipOk = false;
+            kitchenSlipMessage = "Speichern fehlgeschlagen.";
+        }
+    }
+
+    private async Task SaveKitchenSlipReadyExtraMarginAsync()
+    {
+        kitchenSlipMessage = null;
+        try
+        {
+            await AppSettings.SetKitchenSlipReadyExtraMarginAsync(kitchenSlipReadyExtraMargin);
+            kitchenSlipOk = true;
+            kitchenSlipMessage = "Gespeichert.";
+        }
+        catch
+        {
+            kitchenSlipOk = false;
+            kitchenSlipMessage = "Speichern fehlgeschlagen.";
+        }
+    }
+
+    private async Task SaveMaxCashPerWaiterAsync()
+    {
+        maxCashMessage = null;
+        try
+        {
+            await AppSettings.SetMaxCashPerWaiterAsync(maxCashPerWaiter > 0 ? maxCashPerWaiter : null);
+            maxCashOk = true;
+            maxCashMessage = "Gespeichert.";
+        }
+        catch
+        {
+            maxCashOk = false;
+            maxCashMessage = "Speichern fehlgeschlagen.";
+        }
+    }
+
+    private async Task SaveEnableOrderReadySoundAsync()
+    {
+        orderReadySoundMessage = null;
+        try
+        {
+            await AppSettings.SetEnableOrderReadySoundAsync(enableOrderReadySound);
+            orderReadySoundOk = true;
+            orderReadySoundMessage = "Gespeichert.";
+        }
+        catch
+        {
+            orderReadySoundOk = false;
+            orderReadySoundMessage = "Speichern fehlgeschlagen.";
+        }
+    }
+
+    private async Task HandleEnterKey(KeyboardEventArgs e, Func<Task> saveAction)
+    {
+        if (e.Key == "Enter")
+        {
+            await saveAction();
+        }
+    }
+
+    private async Task TestPrintAsync(PrinterService.PrinterKind kind)
+    {
+        testBusy = true;
+        if (kind == PrinterService.PrinterKind.Kitchen)
+        {
+            kitchenMessage = null;
+        }
+        else
+        {
+            counterMessage = null;
+        }
+
+        try
+        {
+            // Testdruck nutzt die gespeicherten Werte – ungespeicherte Eingaben vorher sichern
+            await Printers.SaveEndpointsAsync(
+                new PrinterService.PrinterEndpoint(kitchenIp, kitchenPort),
+                new PrinterService.PrinterEndpoint(counterIp, counterPort));
+            var ok = await Printers.PrintTestAsync(kind);
+            savedKitchen = FormatEndpoint(kitchenIp, kitchenPort);
+            savedCounter = FormatEndpoint(counterIp, counterPort);
+            if (kind == PrinterService.PrinterKind.Kitchen)
+            {
+                kitchenOk = ok;
+                kitchenMessage = ok ? "Testdruck erfolgreich." : "Testdruck fehlgeschlagen – Printer nicht erreichbar.";
+            }
+            else
+            {
+                counterOk = ok;
+                counterMessage = ok ? "Testdruck erfolgreich." : "Testdruck fehlgeschlagen – Printer nicht erreichbar.";
+            }
+        }
+        finally
+        {
+            testBusy = false;
+        }
+    }
+}

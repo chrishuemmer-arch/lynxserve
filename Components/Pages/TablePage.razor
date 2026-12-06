@@ -1,0 +1,844 @@
+﻿@page "/table/{Id:int}"
+@inject NavigationManager Nav
+@inject OrderService Orders
+@inject ProductService Products
+@inject JournalService Journal
+@inject ProductCatalogNotifier CatalogNotifier
+@inject UserAccessService UserAccess
+@inject AdminAccessService AdminAccess
+@inject PrinterService Printers
+@inject AppSettingsService AppSettings
+@inject ToastService Toast
+@inject IJSRuntime JS
+@implements IDisposable
+
+<h2 class="table-page-title">@TableLabel</h2>
+
+@if (products is null || tableOrders is null || tableState is null)
+{
+    <p>Artikel werden geladen ...</p>
+}
+else
+{
+    <div class="table-ordering-layout @(IsPaymentMode ? "payment-mode" : "")">
+        <section class="table-orders-panel">
+            @if (!IsPaymentMode)
+            {
+                <div class="orders-panel-header">
+                    <h3 class="h5">Aktuelle Bestellung</h3>
+                    @if (tableOrders.Any(order => order.Status == OrderStatus.Erledigt))
+                    {
+                        <button class="btn btn-success btn-lg" @onclick="RequestPayment"
+                                disabled="@(!CanCloseTable)" title="@(CanCloseTable ? null : CloseRestrictionHint)">
+                            Bezahlen
+                        </button>
+                    }
+                </div>
+            }
+            @if (!CanCloseTable && tableState?.OwnerName is not null)
+            {
+                <div class="alert alert-warning py-2 small mb-2">@CloseRestrictionHint</div>
+            }
+            @if (tableOrders.Count == 0)
+            {
+                <p class="text-muted">Noch keine Artikel bestellt.</p>
+            }
+            else
+            {
+                @if (!IsPaymentMode)
+                {
+                    <div class="list-group">
+                        @foreach (var item in tableOrders.GroupBy(order => new { order.ProductName, order.OptionsText, order.Note, order.Status }))
+                        {
+                            <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <span>
+                                    @item.Key.ProductName@(item.Count() > 1 ? $" ({item.Count()})" : string.Empty)
+                                    @if (item.Key.Status == OrderStatus.Erledigt)
+                                    {
+                                        <span class="text-success fw-semibold ms-2">✓ Erledigt</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(item.Key.OptionsText))
+                                    {
+                                        <small class="d-block text-muted">@item.Key.OptionsText</small>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(item.Key.Note))
+                                    {
+                                        <small class="d-block text-muted">Wunsch: @item.Key.Note</small>
+                                    }
+                                    @{ var creators = item.Select(order => order.CreatedByName)
+                                        .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct().ToList(); }
+                                    @if (creators.Count > 0)
+                                    {
+                                        <small class="d-block text-muted">von @string.Join(", ", creators)</small>
+                                    }
+                                </span>
+                                @if (item.Key.Status == OrderStatus.Erledigt)
+                                {
+                                    @if (confirmLossCancellationId == item.First().Id)
+                                    {
+                                        <div class="text-end">
+                                            <small class="d-block text-muted">Wird als Verlust erfasst; der Lagerbestand bleibt unverändert.</small>
+                                            <button class="btn btn-sm btn-danger mt-1"
+                                                    @onclick="() => CancelCompletedOrder(item.First().Id, item.Key.ProductName)">
+                                                Als Verlust stornieren
+                                            </button>
+                                            <button class="btn btn-sm btn-secondary mt-1 ms-1"
+                                                    @onclick="() => confirmLossCancellationId = null">
+                                                Abbrechen
+                                            </button>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn btn-sm btn-outline-danger"
+                                                @onclick="() => confirmLossCancellationId = item.First().Id">
+                                            Als Verlust stornieren
+                                        </button>
+                                    }
+                                }
+                                else
+                                {
+                                    <div class="d-flex gap-1">
+                                        <button class="btn btn-sm btn-outline-secondary" title="Einen weiteren dazubestellen"
+                                                @onclick="() => AddOrderCopy(item.First())">
+                                            +
+                                        </button>
+                                        <button class="btn btn-sm btn-outline-danger"
+                                                @onclick="() => CancelOne(item.First().Id, item.Key.ProductName)">
+                                            Stornieren
+                                        </button>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="orders-actions">
+                    @if (orderSent)
+                    {
+                        <button class="btn btn-success mt-3" disabled>
+                            Bestellung gesendet
+                        </button>
+                    }
+                    else if (tableOrders.Any(order => order.Status == OrderStatus.Entwurf))
+                    {
+                        <button class="btn btn-primary mt-3" @onclick="CompleteDraft" disabled="@isSubmitting">
+                            Bestellung abschließen und senden
+                        </button>
+                    }
+
+                    @if (tableOrders.Count > 0 && CanCloseTable)
+                    {
+                        @if (!confirmCancelTable)
+                        {
+                            <button class="btn btn-outline-danger mt-3 ms-2" @onclick="() => confirmCancelTable = true">
+                                Tisch komplett stornieren
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-danger mt-3 ms-2" @onclick="CancelTable">
+                                Wirklich alles stornieren
+                            </button>
+                            <button class="btn btn-secondary mt-3 ms-2" @onclick="() => confirmCancelTable = false">
+                                Abbrechen
+                            </button>
+                        }
+                    }
+                    </div>
+                }
+
+                @if (tableState.Status == TableStatus.Zahlung && !tableOrders.Any(order => order.Status == OrderStatus.Entwurf))
+                {
+                    <div id="payment-panel" class="card border-danger mt-3">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                                <h3 class="h5 mb-0">Barzahlung</h3>
+                                <button class="btn btn-outline-secondary btn-sm" @onclick="ReturnToOrder">
+                                    Zurück zur Bestellung
+                                </button>
+                            </div>
+                            <p class="mb-2">Restbetrag @TableLabel: <strong>@tableState.Remaining.ToString("C")</strong></p>
+                            <p>Artikel für diese Zahlung auswählen:</p>
+                            <button class="btn btn-outline-primary mb-3" @onclick="SelectRemainingOrders" disabled="@(PayableOrders.Count() == 0 || !CanCloseTable)">
+                                Ich zahl den Rest
+                            </button>
+                            <div class="list-group mb-3">
+                                @foreach (var order in PayableOrders)
+                                {
+                                    <button class="list-group-item list-group-item-action @(selectedOrderIds.Contains(order.Id) ? "active" : "")"
+                                            @onclick="() => TogglePaymentOrder(order.Id)">
+                                        @order.ProductName @order.OptionsText - @order.UnitPrice.ToString("C")
+                                    </button>
+                                }
+                            </div>
+                            <p class="mb-2">Ausgewählt: <strong>@SelectedPaymentTotal.ToString("C")</strong></p>
+                            <div class="row g-2 align-items-end">
+                                <div class="col-sm-4">
+                                    <label class="form-label" for="given">Gegeben</label>
+                                    <input id="given" class="form-control" type="number" min="0" step="0.10"
+                                           inputmode="decimal" @bind="given" @bind:event="oninput"
+                                           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                                           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                                           @onfocus="ScrollToPaymentPanel"
+                                           @onkeydown="HandlePaymentKeyDown" />
+                                    <button class="btn btn-outline-secondary btn-sm mt-2" @onclick="KeepGivenAmount"
+                                            disabled="@(given is not > 0 || given.Value < SelectedPaymentTotal)">
+                                        Stimmt so
+                                    </button>
+                                </div>
+                                <div class="col-sm-4">
+                                    <label class="form-label" for="paymentAmount">Einbehalten (inkl. Trinkgeld)</label>
+                                    <input id="paymentAmount" class="form-control" type="number" min="@SelectedPaymentTotal" max="@given" step="0.10"
+                                           inputmode="decimal" @bind="paymentAmount" @bind:event="oninput"
+                                           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                                           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                                           @onfocus="ScrollToPaymentPanel"
+                                           @onkeydown="HandlePaymentKeyDown" />
+                                    <small class="text-muted">Trinkgeld: @Tip.ToString("C")</small>
+                                </div>
+                                <div class="col-sm-4">
+                                    <div>Rückgeld</div>
+                                    <strong class="payment-change">@Change.ToString("C")</strong>
+                                    @if (given is not null && paymentAmount is not null && !IsPaymentInputValid)
+                                    {
+                                        <small class="d-block text-danger">Einbehalten muss zwischen Rechnungsbetrag und gegebenem Betrag liegen.</small>
+                                    }
+                                </div>
+                                <div class="col-sm-4">
+                                    <button class="btn btn-danger w-100" @onclick="PaySelected" disabled="@(!IsPaymentInputValid || !CanCloseTable)">
+                                        Zahlung buchen
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+            }
+
+            @if (!string.IsNullOrEmpty(message))
+            {
+                <p id="payment-message" class="alert alert-success mt-3 payment-message">
+                    @if (message.StartsWith("Anteil bezahlt. Rückgeld: "))
+                    {
+                        <span>Anteil bezahlt. Rückgeld:</span>
+                        <strong class="d-block text-nowrap">@message["Anteil bezahlt. Rückgeld: ".Length..]</strong>
+                    }
+                    else
+                    {
+                        @message
+                    }
+                </p>
+            }
+
+            @if (showLateTip)
+            {
+                <div class="card border-success mt-3">
+                    <div class="card-body">
+                        <h3 class="h5">Nachträgliches Trinkgeld</h3>
+                        <div class="input-group" style="max-width: 22rem;">
+                            <input class="form-control" type="number" min="0.01" step="0.10" inputmode="decimal"
+                                   autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                                   data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                                   @bind="lateTip" @bind:event="oninput" @onkeydown="HandleLateTipKeyDown" placeholder="Betrag" />
+                            <button class="btn btn-success" @onclick="RecordLateTip" disabled="@(lateTip is not > 0)">Trinkgeld buchen</button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </section>
+
+        @if (!IsPaymentMode)
+        {
+            <section class="table-products-panel">
+                <ul class="nav nav-tabs mb-3">
+                <li class="nav-item">
+                    <button class="nav-link @(selectedTab == OrderingTab.Getraenk ? "active" : "")"
+                            @onclick="() => selectedTab = OrderingTab.Getraenk">
+                        Getränke
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link @(selectedTab == OrderingTab.Speise ? "active" : "")"
+                            @onclick="() => selectedTab = OrderingTab.Speise">
+                        Speisen
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link @(selectedTab == OrderingTab.KaffeeKuchen ? "active" : "")"
+                            @onclick="() => selectedTab = OrderingTab.KaffeeKuchen">
+                        Kaffee &amp; Kuchen
+                    </button>
+                </li>
+            </ul>
+
+            <div class="product-catalog">
+                @foreach (var group in GetTabGroups())
+                {
+                    @if (group.Header is not null)
+                    {
+                        <h3 class="h6 text-muted mt-3 mb-2">@group.Header</h3>
+                    }
+                    <div class="row row-cols-2 row-cols-md-4 g-3 @(selectedTab == OrderingTab.KaffeeKuchen ? "" : "product-grid-fill")">
+                    @foreach (var product in group.Products.Where(p => p.IsActive || p.StockQuantity == 0))
+                    {
+                        var displayStock = product.BaseProductId.HasValue
+                            ? products.FirstOrDefault(p => p.Id == product.BaseProductId.Value)?.StockQuantity
+                            : product.StockQuantity;
+                        <div class="col">
+                            <button class="btn article-button w-100 h-100 p-3 @(displayStock == 0 ? "article-unavailable" : "")"
+                                    style="--article-color: @GetProductColor(product); --article-text-color: @GetProductTextColor(product)"
+                                    disabled="@(displayStock == 0)"
+                                    @onclick="() => SelectProduct(product)">
+                                <strong>@product.Name</strong><br />
+                                <span>@product.Price.ToString("C")</span>
+                                @if (displayStock == 0)
+                                {
+                                    <small class="d-block">ausverkauft</small>
+                                }
+                                else if (displayStock is not null)
+                                {
+                                    <small class="d-block">Noch @displayStock</small>
+                                }
+                            </button>
+                        </div>
+                    }
+                    </div>
+                }
+
+                @if (selectedProduct is not null)
+                {
+                    <div id="product-options-card" class="card mt-3 border-primary">
+                        <div class="card-body">
+                            <h3 class="h5">@selectedProduct.Name anpassen</h3>
+                            @foreach (var group in optionGroups)
+                            {
+                                <label class="form-label mt-2">@group.Name</label>
+                                @if (group.MultipleSelection)
+                                {
+                                    <div class="border rounded p-2">
+                                        @foreach (var option in group.Options)
+                                        {
+                                            var optionInputId = $"option-{group.Id}-{option.Id}";
+                                            <div class="form-check">
+                                                <input id="@optionInputId" class="form-check-input" type="checkbox"
+                                                       checked="@IsOptionSelected(group.Id, option.Id)"
+                                                       @onchange="eventArgs => SelectMultipleOption(group.Id, option.Id, eventArgs)" />
+                                                <label class="form-check-label" for="@optionInputId">
+                                                    @option.Name@(option.PriceAdjustment != 0 ? $" ({option.PriceAdjustment:+0.00;-0.00} €)" : "")
+                                                </label>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                else
+                                {
+                                    <select class="form-select" value="@GetSelectedOption(group.Id)"
+                                            @onchange="eventArgs => SelectOption(group.Id, eventArgs)">
+                                        <option value="">Bitte auswählen</option>
+                                        @foreach (var option in group.Options)
+                                        {
+                                            <option value="@option.Id">@option.Name@(option.PriceAdjustment != 0 ? $" ({option.PriceAdjustment:+0.00;-0.00} €)" : "")</option>
+                                        }
+                                    </select>
+                                }
+                            }
+                            <label class="form-label mt-2" for="orderNote">Zusatzwunsch</label>
+                            <input id="orderNote" class="form-control" maxlength="100" @bind="orderNote" placeholder="z. B. ohne Zwiebeln" />
+                            <p class="mt-2 mb-2">Preis: <strong>@SelectedPrice.ToString("C")</strong>@if (orderQuantity > 1) { <span> × @orderQuantity = <strong>@((SelectedPrice * orderQuantity).ToString("C"))</strong></span> }</p>
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                <div class="btn-group" role="group" aria-label="Menge">
+                                    <button class="btn btn-outline-secondary" @onclick="() => ChangeOrderQuantity(-1)" disabled="@(orderQuantity <= 1)">−</button>
+                                    <span class="btn btn-outline-secondary disabled">@orderQuantity</span>
+                                    <button class="btn btn-outline-secondary" @onclick="() => ChangeOrderQuantity(1)">+</button>
+                                </div>
+                                <button class="btn btn-primary" @onclick="AddSelectedOrder">In Bestellung aufnehmen</button>
+                                <button class="btn btn-secondary" @onclick="ClearSelection">Abbrechen</button>
+                            </div>
+                        </div>
+                    </div>
+                }
+                </div>
+            </section>
+        }
+    </div>
+}
+
+@code {
+
+    [Parameter]
+    public int Id { get; set; }
+
+    private string TableLabel => Id == 0 ? "Theke" : $"Tisch {Id}";
+
+    private static readonly UserSession AdminSession = new(0, "Admin", "#6c757d");
+
+    private UserSession? ActiveUser =>
+        UserAccess.Current ?? (AdminAccess.IsAuthenticated ? AdminSession : null);
+
+    private bool restrictCloseToOwner;
+
+    private bool CanCloseTable =>
+        !restrictCloseToOwner
+        || tableState?.OwnerUserId is null
+        || AdminAccess.IsAuthenticated
+        || ActiveUser?.Id == tableState.OwnerUserId;
+
+    private string CloseRestrictionHint =>
+        $"Dieser Tisch wird von {tableState?.OwnerName ?? "einem anderen Kellner"} betreut. " +
+        "Nur dieser Kellner oder ein Admin kann ihn abschließen.";
+
+    private List<Product>? products;
+    private List<Order>? tableOrders;
+    private TableState? tableState;
+    private OrderingTab selectedTab = OrderingTab.Getraenk;
+    private string? message;
+    private decimal? given;
+    private decimal? paymentAmount;
+    private decimal? lateTip;
+    private bool showLateTip;
+    private readonly HashSet<int> selectedOrderIds = [];
+    private bool confirmCancelTable;
+    private int? confirmLossCancellationId;
+    private bool isSubmitting;
+    private bool orderSent;
+    private Product? selectedProduct;
+    private List<ProductOptionGroup> optionGroups = [];
+    private bool scrollToOptionsAfterRender;
+    private int orderQuantity = 1;
+    private readonly Dictionary<int, HashSet<int>> selectedOptions = [];
+    private string? orderNote;
+
+    private enum OrderingTab
+    {
+        Getraenk,
+        Speise,
+        KaffeeKuchen
+    }
+
+    private List<(string? Header, List<Product> Products)> GetTabGroups()
+    {
+        if (products is null)
+        {
+            return [];
+        }
+
+        return selectedTab switch
+        {
+            OrderingTab.Getraenk => [(null, products.Where(p => p.Category == ProductCategory.Getraenk).ToList())],
+            OrderingTab.Speise => [(null, products.Where(p => p.Category == ProductCategory.Speise).ToList())],
+            _ =>
+            [
+                ("Kaffee", products.Where(p => p.Category == ProductCategory.Kaffee).ToList()),
+                ("Kuchen", products.Where(p => p.Category == ProductCategory.Kuchen).ToList())
+            ]
+        };
+    }
+
+    private bool IsPaymentMode =>
+        tableState?.Status == TableStatus.Zahlung
+        && tableOrders is not null
+        && !tableOrders.Any(order => order.Status == OrderStatus.Entwurf);
+
+    private decimal SelectedPrice => (selectedProduct?.Price ?? 0) + optionGroups
+        .SelectMany(group => group.Options)
+        .Where(option => selectedOptions.Values.Any(options => options.Contains(option.Id)))
+        .Sum(option => option.PriceAdjustment);
+
+    private decimal Change => IsPaymentInputValid
+        ? given!.Value - PaymentAmount
+        : 0;
+
+    private decimal PaymentAmount => paymentAmount ?? SelectedPaymentTotal;
+
+    private decimal Tip => Math.Max(0, PaymentAmount - SelectedPaymentTotal);
+
+    private bool IsPaymentInputValid =>
+        given is > 0
+        && selectedOrderIds.Count > 0
+        && PaymentAmount >= SelectedPaymentTotal
+        && given.Value >= PaymentAmount;
+
+    private IEnumerable<Order> PayableOrders => tableOrders?.Where(order => order.Status == OrderStatus.Erledigt) ?? [];
+
+    private decimal SelectedPaymentTotal => PayableOrders
+        .Where(order => selectedOrderIds.Contains(order.Id))
+        .Sum(order => order.UnitPrice * order.Quantity);
+
+    private static string GetProductColor(Product product) =>
+        string.IsNullOrWhiteSpace(product.ButtonColor)
+            ? product.Category switch
+            {
+                ProductCategory.Speise => "#e67e22",
+                ProductCategory.Getraenk => "#20c9c3",
+                ProductCategory.Kaffee => "#6f4e37",
+                ProductCategory.Kuchen => "#c2185b",
+                _ => "#20c9c3"
+            }
+            : product.ButtonColor;
+
+    private static string GetProductTextColor(Product product)
+    {
+        var color = GetProductColor(product).TrimStart('#');
+        if (color.Length != 6 || !int.TryParse(color, System.Globalization.NumberStyles.HexNumber, null, out var value))
+        {
+            return "#ffffff";
+        }
+
+        var red = (value >> 16) & 255;
+        var green = (value >> 8) & 255;
+        var blue = value & 255;
+        var brightness = 0.299 * red + 0.587 * green + 0.114 * blue;
+        return brightness > 160 ? "#212529" : "#ffffff";
+    }
+
+    private void TogglePaymentOrder(int orderId)
+    {
+        if (!selectedOrderIds.Add(orderId))
+        {
+            selectedOrderIds.Remove(orderId);
+        }
+
+        paymentAmount = null;
+    }
+
+    private void SelectRemainingOrders()
+    {
+        selectedOrderIds.Clear();
+        selectedOrderIds.UnionWith(PayableOrders.Select(order => order.Id));
+        paymentAmount = null;
+    }
+
+    private async Task KeepGivenAmount()
+    {
+        if (given is > 0 && given.Value >= SelectedPaymentTotal)
+        {
+            paymentAmount = given.Value;
+            await JS.InvokeVoidAsync("lynxServe.scrollToElement", "payment-panel", "end");
+        }
+    }
+
+    private async Task ScrollToPaymentPanel()
+    {
+        await JS.InvokeVoidAsync("lynxServe.scrollToElement", "payment-panel", "center");
+    }
+
+    private async Task PaySelected()
+    {
+        if (!IsPaymentInputValid || !CanCloseTable)
+        {
+            return;
+        }
+
+        var result = await Orders.PaySelectedAsync(Id, selectedOrderIds, given.Value, Tip, ActiveUser?.Id);
+        if (!result.Success)
+        {
+            message = "Der gegebene Betrag reicht für die ausgewählten Artikel nicht aus.";
+            return;
+        }
+
+        message = $"Anteil bezahlt. Rückgeld: {result.Change:C}.";
+        selectedOrderIds.Clear();
+        given = null;
+        paymentAmount = null;
+        showLateTip = true;
+        await LoadTableData();
+        await JS.InvokeVoidAsync("lynxServe.scrollToElement", "payment-message");
+    }
+
+    private async Task RecordLateTip()
+    {
+        if (lateTip is not > 0)
+        {
+            return;
+        }
+
+        await Journal.RecordTipAsync(Id, lateTip.Value, ActiveUser?.Id);
+        message = $"Nachträgliches Trinkgeld von {lateTip.Value:C} gebucht.";
+        lateTip = null;
+        showLateTip = false;
+    }
+
+    private Task HandleLateTipKeyDown(KeyboardEventArgs args) =>
+        args.Key == "Enter" && lateTip is > 0 ? RecordLateTip() : Task.CompletedTask;
+
+    private Task HandlePaymentKeyDown(KeyboardEventArgs args)
+    {
+        return args.Key == "Enter" && IsPaymentInputValid
+            ? PaySelected()
+            : Task.CompletedTask;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        CatalogNotifier.Changed += OnCatalogChanged;
+        await UserAccess.LoadAsync();
+        await AdminAccess.LoadAsync();
+        restrictCloseToOwner = await AppSettings.GetRestrictTableCloseToOwnerAsync();
+        products = await Products.GetProductsAsync();
+        await LoadTableData();
+    }
+
+    private void OnCatalogChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            products = await Products.GetProductsAsync();
+            if (selectedProduct is not null)
+            {
+                optionGroups = await Products.GetOptionGroupsAsync(selectedProduct.Id);
+            }
+            StateHasChanged();
+        });
+    }
+
+    private async Task SelectProduct(Product product)
+    {
+        optionGroups = product.Category == ProductCategory.Getraenk
+            ? []
+            : await Products.GetOptionGroupsAsync(product.Id);
+
+        if (optionGroups.Count == 0)
+        {
+            await Orders.AddOrderAsync(Id, product, null, null, product.Price, user: ActiveUser);
+            message = $"{product.Name} wurde für {TableLabel} vorgemerkt.";
+            await LoadTableData();
+            return;
+        }
+
+        selectedProduct = product;
+        selectedOptions.Clear();
+        orderNote = null;
+        orderQuantity = 1;
+        scrollToOptionsAfterRender = true;
+    }
+
+    private void ChangeOrderQuantity(int delta)
+    {
+        orderQuantity = Math.Clamp(orderQuantity + delta, 1, 99);
+    }
+
+    private void SelectOption(int groupId, ChangeEventArgs args)
+    {
+        if (int.TryParse(args.Value?.ToString(), out var optionId))
+        {
+            selectedOptions[groupId] = [optionId];
+        }
+        else
+        {
+            selectedOptions.Remove(groupId);
+        }
+    }
+
+    private void SelectMultipleOption(int groupId, int optionId, ChangeEventArgs args)
+    {
+        if (!selectedOptions.TryGetValue(groupId, out var options))
+        {
+            options = [];
+            selectedOptions[groupId] = options;
+        }
+
+        if (bool.TryParse(args.Value?.ToString(), out var isSelected) && isSelected)
+        {
+            options.Add(optionId);
+        }
+        else
+        {
+            options.Remove(optionId);
+            if (options.Count == 0)
+            {
+                selectedOptions.Remove(groupId);
+            }
+        }
+    }
+
+    private bool IsOptionSelected(int groupId, int optionId) =>
+        selectedOptions.TryGetValue(groupId, out var options) && options.Contains(optionId);
+
+    private string GetSelectedOption(int groupId) => selectedOptions.TryGetValue(groupId, out var options)
+        ? options.FirstOrDefault().ToString()
+        : string.Empty;
+
+    private async Task AddSelectedOrder()
+    {
+        if (selectedProduct is null || optionGroups.Any(group => group.Required &&
+            (!selectedOptions.TryGetValue(group.Id, out var options) || options.Count == 0)))
+        {
+            message = "Bitte alle erforderlichen Optionen auswählen.";
+            return;
+        }
+
+        var optionsText = string.Join(", ", optionGroups
+            .SelectMany(group => group.Options.Where(option => IsOptionSelected(group.Id, option.Id)))
+            .Select(option => option.Name));
+        await Orders.AddOrderAsync(Id, selectedProduct, optionsText, orderNote, SelectedPrice, orderQuantity, ActiveUser);
+        message = orderQuantity > 1
+            ? $"{orderQuantity}× {selectedProduct.Name} wurden für {TableLabel} vorgemerkt."
+            : $"{selectedProduct.Name} wurde für {TableLabel} vorgemerkt.";
+        ClearSelection();
+        await LoadTableData();
+    }
+
+    private async Task AddOrderCopy(Order source)
+    {
+        await Orders.AddOrderCopyAsync(source, ActiveUser);
+        await LoadTableData();
+    }
+
+    private void ClearSelection()
+    {
+        selectedProduct = null;
+        optionGroups = [];
+        selectedOptions.Clear();
+        orderNote = null;
+        orderQuantity = 1;
+    }
+
+    private async Task CancelTable()
+    {
+        if (!CanCloseTable)
+        {
+            message = CloseRestrictionHint;
+            return;
+        }
+
+        var cancelledOrders = tableOrders?.Where(o => o.Status != OrderStatus.Erledigt && o.Status != OrderStatus.Storniert && o.Status != OrderStatus.Entwurf && !o.Paid).ToList();
+        await Orders.CancelTableAsync(Id);
+        if (cancelledOrders?.Count > 0 && await Printers.IsKitchenConfiguredAsync())
+        {
+            await Printers.PrintCancellationAsync(Id, cancelledOrders);
+        }
+        confirmCancelTable = false;
+        given = null;
+        paymentAmount = null;
+        message = $"Alle Bestellungen für {TableLabel} wurden storniert.";
+        await LoadTableData();
+    }
+
+    private async Task CompleteDraft()
+    {
+        if (isSubmitting)
+        {
+            return;
+        }
+
+        isSubmitting = true;
+        var (completed, sentOrders) = await Orders.CompleteDraftAsync(Id);
+        if (!completed)
+        {
+            message = "Nicht genügend Vorrat für alle bestellten Artikel.";
+            isSubmitting = false;
+            await LoadTableData();
+            return;
+        }
+        message = "Die Bestellung wurde an Küche und Theke gesendet.";
+        var printFailed = false;
+        if (await Printers.IsKitchenConfiguredAsync() && sentOrders.Count > 0 &&
+            !await Printers.PrintKitchenOrderAsync(Id, sentOrders))
+        {
+            printFailed = true;
+        }
+        await LoadTableData();
+        orderSent = true;
+        isSubmitting = false;
+        await Task.Delay(1500);
+        orderSent = false;
+
+        if (printFailed)
+        {
+            Toast.Show("Bestellbon konnte nicht gedruckt werden. Bitte manuell prüfen.", "danger");
+        }
+
+        Nav.NavigateTo("/");
+    }
+
+    private async Task CancelOne(int orderId, string productName)
+    {
+        var cancelledOrder = tableOrders?.FirstOrDefault(o => o.Id == orderId);
+        await Orders.CancelOneAsync(Id, orderId);
+        // Nur Storno-Bon drucken, wenn die Bestellung tatsächlich an die Küche gesendet wurde
+        if (cancelledOrder is not null && cancelledOrder.Status != OrderStatus.Entwurf && await Printers.IsKitchenConfiguredAsync())
+        {
+            await Printers.PrintCancellationAsync(Id, [cancelledOrder]);
+        }
+        message = $"Der Artikel {productName} wurde storniert.";
+        await LoadTableData();
+    }
+
+    private async Task CancelCompletedOrder(int orderId, string productName)
+    {
+        var cancelledOrder = tableOrders?.FirstOrDefault(o => o.Id == orderId);
+        confirmLossCancellationId = null;
+        await Orders.CancelOneAsync(Id, orderId);
+        // Nur Storno-Bon drucken, wenn die Bestellung tatsächlich an die Küche gesendet wurde
+        if (cancelledOrder is not null && cancelledOrder.Status != OrderStatus.Entwurf && await Printers.IsKitchenConfiguredAsync())
+        {
+            await Printers.PrintCancellationAsync(Id, [cancelledOrder]);
+        }
+        message = $"Der Artikel {productName} wurde als Verlust storniert (Gast gegangen).";
+        await LoadTableData();
+    }
+
+    private async Task RequestPayment()
+    {
+        if (!CanCloseTable)
+        {
+            message = CloseRestrictionHint;
+            return;
+        }
+
+        await Orders.RequestPaymentAsync(Id);
+        message = $"{TableLabel} zur Zahlung bereit.";
+        await LoadTableData();
+        SelectRemainingOrders();
+        await JS.InvokeVoidAsync("lynxServe.scrollToElement", "payment-panel");
+    }
+
+    private async Task ReturnToOrder()
+    {
+        await Orders.CancelPaymentRequestAsync(Id);
+        selectedOrderIds.Clear();
+        given = null;
+        paymentAmount = null;
+        message = null;
+        await LoadTableData();
+    }
+
+    private async Task Pay()
+    {
+        if (given is not > 0 || !CanCloseTable)
+        {
+            return;
+        }
+
+        var change = await Orders.PayAsync(Id, given.Value, ActiveUser?.Id);
+        message = change.HasValue
+            ? $"Zahlung abgeschlossen. Rückgeld: {change.Value:C}."
+            : "Teilzahlung gebucht. Der verbleibende Betrag bleibt offen.";
+        given = null;
+        await LoadTableData();
+    }
+
+    private async Task LoadTableData()
+    {
+        tableOrders = await Orders.GetOrdersForTableAsync(Id);
+        tableState = await Orders.GetTableStateAsync(Id);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!scrollToOptionsAfterRender)
+        {
+            return;
+        }
+
+        scrollToOptionsAfterRender = false;
+        await JS.InvokeVoidAsync("lynxServe.scrollToElement", "product-options-card");
+    }
+
+    public void Dispose()
+    {
+        CatalogNotifier.Changed -= OnCatalogChanged;
+    }
+
+}

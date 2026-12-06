@@ -1,0 +1,201 @@
+using LynxServe.Data;
+using LynxServe.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace LynxServe.Services;
+
+public class JournalService(IDbContextFactory<OrderDbContext> dbFactory)
+{
+    public async Task<JournalSummary> GetCurrentSummaryAsync()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var lastClosure = await db.ZReports
+            .OrderByDescending(report => report.Number)
+            .Select(report => (DateTime?)report.ClosedAt)
+            .FirstOrDefaultAsync();
+        var entries = await db.JournalEntries
+            .AsNoTracking()
+            .Where(entry => lastClosure == null || entry.CreatedAt > lastClosure)
+            .ToListAsync();
+
+        return new JournalSummary
+        {
+            From = lastClosure,
+            Total = entries
+                .Where(entry => entry.Type == JournalEntryType.Zahlung)
+                .Sum(entry => entry.Amount),
+            TipTotal = entries
+                .Where(entry => entry.Type == JournalEntryType.Trinkgeld)
+                .Sum(entry => entry.Amount),
+            PaymentCount = entries.Count(entry => entry.Type == JournalEntryType.Zahlung),
+            CancellationTotal = entries
+                .Where(entry => entry.Type == JournalEntryType.Stornierung)
+                .Sum(entry => entry.Amount)
+        };
+    }
+
+    public async Task RecordPaymentAsync(int tableNumber, decimal amount, int? userId = null)
+    {
+        if (amount <= 0)
+        {
+            return;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync();
+        AddPayment(db, tableNumber, amount, userId);
+        await db.SaveChangesAsync();
+    }
+
+    public void AddPayment(OrderDbContext db, int tableNumber, decimal amount, int? userId = null)
+    {
+        if (amount > 0)
+        {
+            db.JournalEntries.Add(new JournalEntry
+            {
+                TableNumber = tableNumber,
+                Type = JournalEntryType.Zahlung,
+                Amount = amount,
+                CreatedByUserId = userId
+            });
+        }
+    }
+
+    public async Task RecordTipAsync(int tableNumber, decimal amount, int? userId = null)
+    {
+        if (amount <= 0)
+        {
+            return;
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync();
+        AddTip(db, tableNumber, amount, userId);
+        await db.SaveChangesAsync();
+    }
+
+    public void AddTip(OrderDbContext db, int tableNumber, decimal amount, int? userId = null)
+    {
+        if (amount > 0)
+        {
+            db.JournalEntries.Add(new JournalEntry
+            {
+                TableNumber = tableNumber,
+                Type = JournalEntryType.Trinkgeld,
+                Amount = amount,
+                CreatedByUserId = userId
+            });
+        }
+    }
+
+    public async Task<decimal> GetExpectedCashBalanceAsync(int userId)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var lastStart = await db.UserCashBalances
+            .Where(b => b.UserId == userId && b.Type == CashBalanceType.Start)
+            .OrderByDescending(b => b.CreatedAt)
+            .FirstOrDefaultAsync();
+
+        if (lastStart is null)
+        {
+            return 0;
+        }
+
+        var startCutoff = lastStart.CreatedAt;
+        var entries = await db.JournalEntries
+            .Where(e => e.CreatedByUserId == userId && e.CreatedAt >= startCutoff)
+            .ToListAsync();
+
+        var payments = entries
+            .Where(e => e.Type == JournalEntryType.Zahlung)
+            .Sum(e => e.Amount);
+        var tips = entries
+            .Where(e => e.Type == JournalEntryType.Trinkgeld)
+            .Sum(e => e.Amount);
+        var cancellations = entries
+            .Where(e => e.Type == JournalEntryType.Stornierung)
+            .Sum(e => e.Amount);
+
+        var abschoepfungen = await db.UserCashBalances
+            .Where(b => b.UserId == userId && b.Type == CashBalanceType.Abschoepfung && b.CreatedAt >= startCutoff)
+            .SumAsync(b => b.Amount);
+
+        var result = lastStart.Amount + payments + tips - cancellations - abschoepfungen;
+        // Debug-Log (kann später entfernt werden)
+        Console.WriteLine($"DEBUG: Start={lastStart.Amount}, Payments={payments}, Tips={tips}, Cancellations={cancellations}, Abschoepfungen={abschoepfungen}, Result={result}");
+        return result;
+    }
+
+    public async Task<decimal?> GetLastCashBalanceAsync(int userId, CashBalanceType type)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var last = await db.UserCashBalances
+            .Where(b => b.UserId == userId && b.Type == type)
+            .OrderByDescending(b => b.CreatedAt)
+            .FirstOrDefaultAsync();
+        return last?.Amount;
+    }
+
+    public async Task<ZReport> CreateZReportAsync()
+    {
+        var summary = await GetCurrentSummaryAsync();
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var nextNumber = (await db.ZReports.MaxAsync(report => (int?)report.Number) ?? 0) + 1;
+        var report = new ZReport
+        {
+            Number = nextNumber,
+            ClosedAt = DateTime.Now,
+            Total = summary.Total,
+            TipTotal = summary.TipTotal,
+            PaymentCount = summary.PaymentCount,
+            CancellationTotal = summary.CancellationTotal
+        };
+        db.ZReports.Add(report);
+        await db.SaveChangesAsync();
+        return report;
+    }
+
+    public async Task<List<JournalEntry>> GetEntriesAsync()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await db.JournalEntries
+            .AsNoTracking()
+            .OrderByDescending(entry => entry.CreatedAt)
+            .ToListAsync();
+    }
+
+    public async Task<List<UserCashBalance>> GetCashBalancesAsync()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await db.UserCashBalances
+            .AsNoTracking()
+            .OrderByDescending(entry => entry.CreatedAt)
+            .ToListAsync();
+    }
+
+    public async Task<bool> UpdateEntryAsync(int id, decimal amount)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var entry = await db.JournalEntries.FindAsync(id);
+        if (entry is null || amount <= 0)
+        {
+            return false;
+        }
+
+        entry.Amount = amount;
+        await db.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<bool> DeleteEntryAsync(int id)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var entry = await db.JournalEntries.FindAsync(id);
+        if (entry is null)
+        {
+            return false;
+        }
+
+        db.JournalEntries.Remove(entry);
+        await db.SaveChangesAsync();
+        return true;
+    }
+}

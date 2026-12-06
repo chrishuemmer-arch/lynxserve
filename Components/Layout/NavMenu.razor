@@ -1,0 +1,380 @@
+﻿@inject IJSRuntime JS
+@inject AdminPinService AdminPinService
+@inject AdminAccessService AdminAccess
+@inject UserAccessService UserAccess
+@inject JournalService Journal
+@inject NavigationManager Nav
+@inject AppSettingsService AppSettings
+@inject ToastService ToastService
+
+<div class="top-row navbar navbar-dark">
+    <div class="container-fluid">
+        <div class="mobile-header">
+            <a class="navbar-brand" href="">🐾 <span class="brand-name">LynxServe</span></a>
+            <div class="mobile-links">
+                @if (showTableLink)
+                {
+                    <a class="mobile-table-link" href="/" @onclick="CloseMenu"><span class="d-none d-md-inline">Tischauswahl</span><span class="d-md-none">Tische</span></a>
+                }
+                @if (showOrdersLink)
+                {
+                    <a class="mobile-table-link" href="orders" @onclick="CloseMenu">Bestellungen</a>
+                }
+            </div>
+            <button class="menu-toggle" type="button" aria-label="Menü" aria-expanded="@menuExpanded"
+                    aria-controls="primary-navigation" @onclick="ToggleMenu">
+                <span class="menu-toggle-icon"></span>
+            </button>
+        </div>
+        <nav id="primary-navigation" class="nav-menu-links @(menuExpanded ? "expanded" : "")">
+            <div class="primary-navigation">
+                <a class="nav-link text-white" href="orders" @onclick="CloseMenu">Bestellungen</a>
+            </div>
+            @if (isAdmin)
+            {
+                <a class="nav-link text-white" href="articles" @onclick="CloseMenu">Artikel</a>
+                <a class="nav-link text-white" href="users" @onclick="CloseMenu">Benutzer</a>
+                <a class="nav-link text-white" href="statistics" @onclick="CloseMenu">Statistik</a>
+                <a class="nav-link text-white" href="settings" @onclick="CloseMenu">Einstellungen</a>
+                <a class="nav-link text-white" href="journal" @onclick="CloseMenu">Journal</a>
+                <button class="btn btn-link nav-link text-white" @onclick="TogglePinChange">PIN ändern</button>
+            }
+            @if (initialized)
+            {
+                <button class="btn btn-link nav-link text-white mode-switch" @onclick="SwitchMode">Modus wechseln</button>
+            }
+            @if (UserAccess.Current is not null)
+            {
+                <div class="user-bar">
+                    <span class="user-name">👤 @UserAccess.Current.Name</span>
+                    <input type="color" class="user-color-picker" value="@userColor"
+                           @onchange="UpdateUserColor" title="Hintergrundfarbe" />
+                    <button class="btn btn-link nav-link text-white" @onclick="ShowAbschoepfenModal">Abschöpfen</button>
+                    <button class="btn btn-link nav-link text-white" @onclick="SignOutUser">Abmelden</button>
+                </div>
+            }
+            @if (showCashOut)
+            {
+                <div class="p-3 bg-dark text-white">
+                    <div class="container-fluid" style="max-width: 420px;">
+                        <h2 class="h5">Wechselgeld zurückgeben</h2>
+                        <p class="small">Wie viel Wechselgeld hast du übrig?</p>
+                        @if (cashBalanceBreakdown.HasValue)
+                        {
+                            var b = cashBalanceBreakdown.Value;
+                            <div class="small mb-2" style="font-size: 0.75rem; opacity: 0.8;">
+                                <div>Start: @b.Start.ToString("N2") €</div>
+                                <div>Zahlungen: +@b.Payments.ToString("N2") €</div>
+                                <div>Trinkgelder: +@b.Tips.ToString("N2") €</div>
+                                <div>Stornierungen: -@b.Cancellations.ToString("N2") €</div>
+                                <div>Abschöpfungen: -@b.Abschoepfungen.ToString("N2") €</div>
+                                <div><strong>Erwartet: @b.Total.ToString("N2") €</strong></div>
+                            </div>
+                        }
+                        <input class="form-control mb-2" type="number" inputmode="decimal" step="0.01" min="0"
+                               autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                               data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                               placeholder="@(cashBalanceBreakdown?.Total.ToString("N2") ?? expectedCash?.ToString("N2") ?? "Betrag")" @bind="cashOutAmount" />
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-primary" @onclick="ConfirmCashOut">Bestätigen</button>
+                            <button class="btn btn-secondary" @onclick="() => { showCashOut = false; expectedCash = null; cashBalanceBreakdown = null; }">Abbrechen</button>
+                        </div>
+                    </div>
+                </div>
+            }
+            @if (showAbschoepfenModal)
+            {
+                <div class="p-3 bg-dark text-white">
+                    <div class="container-fluid" style="max-width: 420px;">
+                        <h2 class="h5">Abschöpfen</h2>
+                        <p class="small">Wie viel gibst du an die Hauptkasse?</p>
+                        @if (cashBalanceBreakdown.HasValue)
+                        {
+                            var b = cashBalanceBreakdown.Value;
+                            <div class="small mb-2" style="font-size: 0.75rem; opacity: 0.8;">
+                                <div>Start: @b.Start.ToString("N2") €</div>
+                                <div>Zahlungen: +@b.Payments.ToString("N2") €</div>
+                                <div>Trinkgelder: +@b.Tips.ToString("N2") €</div>
+                                <div>Stornierungen: -@b.Cancellations.ToString("N2") €</div>
+                                <div>Abschöpfungen: -@b.Abschoepfungen.ToString("N2") €</div>
+                                <div><strong>Aktuell: @b.Total.ToString("N2") €</strong></div>
+                            </div>
+                        }
+                        else
+                        {
+                            <p class="small text-muted">Lade...</p>
+                        }
+                        <input class="form-control mb-2" type="number" inputmode="decimal" step="0.01" min="0"
+                               autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                               data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                               placeholder="Betrag" @bind="abschoepfenAmount" />
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-primary" @onclick="ConfirmAbschoepfen">Bestätigen</button>
+                            <button class="btn btn-secondary" @onclick="() => showAbschoepfenModal = false">Abbrechen</button>
+                        </div>
+                    </div>
+                </div>
+            }
+            <button class="btn btn-link nav-link text-white about-menu-link" @onclick="() => showAbout = true">
+                Über LynxServe
+            </button>
+        </nav>
+    </div>
+</div>
+
+@if (showAbout)
+{
+    <div class="about-overlay" role="dialog" aria-modal="true" aria-labelledby="about-title">
+        <div class="about-dialog">
+            <button class="btn-close float-end" aria-label="Schließen" @onclick="() => showAbout = false"></button>
+            <h2 id="about-title">🐾 LynxServe</h2>
+            <p>Bestell- und Kassenverwaltung für Dorfkneipe und Vereinsheim.</p>
+            <p>©2026 Feline Systems Ltd.</p>
+            <p class="text-muted mb-0">Version 1.0</p>
+        </div>
+    </div>
+}
+
+@if (showPinChange)
+{
+    <div class="p-3 bg-dark text-white">
+        <div class="container-fluid" style="max-width: 420px;">
+            <h2 class="h5">Admin-PIN ändern</h2>
+            <input class="form-control mb-2" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+                   autocorrect="off" autocapitalize="off" spellcheck="false"
+                   data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                   placeholder="Aktuelle PIN" @bind="currentPin" />
+            <input class="form-control mb-2" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+                   autocorrect="off" autocapitalize="off" spellcheck="false"
+                   data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                   placeholder="Neue PIN (4–8 Ziffern)" @bind="newPin" />
+            <input class="form-control mb-2" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+                   autocorrect="off" autocapitalize="off" spellcheck="false"
+                   data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                   placeholder="Neue PIN wiederholen" @bind="confirmPin" />
+            @if (!string.IsNullOrEmpty(pinMessage))
+            {
+                <div class="alert @(pinChangeSuccessful ? "alert-success" : "alert-danger") py-2">@pinMessage</div>
+            }
+            <div class="d-flex gap-2">
+                <button class="btn btn-primary" @onclick="ChangePin">Speichern</button>
+                <button class="btn btn-secondary" @onclick="ClosePinChange">Abbrechen</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool initialized;
+    private bool isAdmin;
+    private bool showOrdersLink = true;
+    private bool showTableLink = true;
+    private string userColor = "#f8f9fa";
+    private bool menuExpanded;
+    private bool showAbout;
+    private bool showPinChange;
+    private bool showCashOut;
+    private decimal? cashOutAmount;
+    private decimal? expectedCash;
+    private bool showAbschoepfenModal;
+    private decimal abschoepfenAmount;
+    private decimal? currentCashBalance;
+    private (decimal Start, decimal Payments, decimal Tips, decimal Cancellations, decimal Abschoepfungen, decimal Total)? cashBalanceBreakdown;
+    private bool pinChangeSuccessful;
+    private string? currentPin;
+    private string? newPin;
+    private string? confirmPin;
+    private string? pinMessage;
+    private bool cashLimitWarned;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        Nav.LocationChanged += OnLocationChanged;
+        await LoadMode();
+        await CheckCashLimitAsync();
+        initialized = true;
+        StateHasChanged();
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadMode();
+            await CheckCashLimitAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadMode()
+    {
+        await AdminAccess.LoadAsync();
+        await UserAccess.LoadAsync();
+        isAdmin = AdminAccess.IsAuthenticated;
+        if (UserAccess.Current is not null)
+        {
+            userColor = UserAccess.Current.BackgroundColor;
+        }
+
+        var mode = await JS.InvokeAsync<string?>("lynxServe.getSessionValue", "lynxServe.mode");
+        showOrdersLink = mode is not ("counter" or "kitchen");
+        showTableLink = mode is not ("counter" or "kitchen");
+    }
+
+    private void ToggleMenu() => menuExpanded = !menuExpanded;
+
+    private void CloseMenu() => menuExpanded = false;
+
+    private async Task SwitchMode()
+    {
+        if (UserAccess.Current is not null)
+        {
+            showCashOut = true;
+            cashOutAmount = null;
+            expectedCash = await Journal.GetExpectedCashBalanceAsync(UserAccess.Current.Id);
+            return;
+        }
+
+        await AdminAccess.SignOutAsync();
+        await UserAccess.SignOutAsync();
+        await JS.InvokeVoidAsync("lynxServe.setSessionValue", "lynxServe.mode", "");
+        Nav.NavigateTo("/", forceLoad: true);
+    }
+
+    private async Task UpdateUserColor(ChangeEventArgs args)
+    {
+        if (args.Value?.ToString() is { Length: > 0 } color)
+        {
+            userColor = color;
+            await UserAccess.UpdateColorAsync(color);
+        }
+    }
+
+    private async Task SignOutUser()
+    {
+        if (UserAccess.Current is not null)
+        {
+            showCashOut = true;
+            cashOutAmount = null;
+            expectedCash = await Journal.GetExpectedCashBalanceAsync(UserAccess.Current.Id);
+            cashBalanceBreakdown = await UserAccess.GetCashBalanceBreakdownAsync(UserAccess.Current.Id);
+        }
+        else
+        {
+            await UserAccess.SignOutAsync();
+            await JS.InvokeVoidAsync("lynxServe.setSessionValue", "lynxServe.mode", "");
+            Nav.NavigateTo("/", forceLoad: true);
+        }
+    }
+
+    private async Task ConfirmCashOut()
+    {
+        if (UserAccess.Current is null || cashOutAmount is null or < 0)
+        {
+            return;
+        }
+
+        await UserAccess.RecordCashBalanceAsync(UserAccess.Current.Id, CashBalanceType.End, cashOutAmount.Value);
+        showCashOut = false;
+        expectedCash = null;
+        await UserAccess.SignOutAsync();
+        await JS.InvokeVoidAsync("lynxServe.setSessionValue", "lynxServe.mode", "");
+        Nav.NavigateTo("/", forceLoad: true);
+    }
+
+    private void TogglePinChange()
+    {
+        showPinChange = !showPinChange;
+        pinMessage = null;
+        currentPin = null;
+        newPin = null;
+        confirmPin = null;
+    }
+
+    private void ClosePinChange()
+    {
+        showPinChange = false;
+        pinMessage = null;
+    }
+
+    private async Task ChangePin()
+    {
+        pinMessage = null;
+        pinChangeSuccessful = false;
+        if (string.IsNullOrWhiteSpace(newPin) || newPin.Length is < 4 or > 8 || newPin.Any(character => !char.IsDigit(character)))
+        {
+            pinMessage = "Die neue PIN muss aus 4 bis 8 Ziffern bestehen.";
+            return;
+        }
+
+        if (newPin != confirmPin)
+        {
+            pinMessage = "Die neuen PIN-Eingaben stimmen nicht überein.";
+            return;
+        }
+
+        if (!await AdminPinService.ChangePinAsync(currentPin ?? string.Empty, newPin))
+        {
+            pinMessage = "Die aktuelle PIN ist nicht korrekt.";
+            currentPin = null;
+            return;
+        }
+
+        pinMessage = "Die Admin-PIN wurde geändert.";
+        pinChangeSuccessful = true;
+        currentPin = null;
+        newPin = null;
+        confirmPin = null;
+    }
+
+    private async Task ShowAbschoepfenModal()
+    {
+        showAbschoepfenModal = true;
+        abschoepfenAmount = 0;
+        currentCashBalance = null;
+        cashBalanceBreakdown = null;
+        if (UserAccess.Current is not null)
+        {
+            cashBalanceBreakdown = await UserAccess.GetCashBalanceBreakdownAsync(UserAccess.Current.Id);
+            currentCashBalance = cashBalanceBreakdown?.Total;
+        }
+    }
+
+    private async Task ConfirmAbschoepfen()
+    {
+        if (UserAccess.Current is null || abschoepfenAmount <= 0)
+        {
+            return;
+        }
+
+        await UserAccess.RecordCashBalanceAsync(UserAccess.Current.Id, CashBalanceType.Abschoepfung, abschoepfenAmount);
+        showAbschoepfenModal = false;
+        ToastService.Show($"Abschöpfung von {abschoepfenAmount:C} gespeichert.", "success");
+    }
+
+    private async Task CheckCashLimitAsync()
+    {
+        if (UserAccess.Current is null || cashLimitWarned)
+        {
+            return;
+        }
+
+        var maxCash = await AppSettings.GetMaxCashPerWaiterAsync();
+        if (!maxCash.HasValue || maxCash.Value <= 0)
+        {
+            return;
+        }
+
+        var current = await UserAccess.GetCurrentCashBalanceAsync(UserAccess.Current.Id);
+        if (current > maxCash.Value)
+        {
+            ToastService.Show($"Bargeld-Limit überschritten! Du hast {current:C} (Limit: {maxCash.Value:C}). Bitte abschöpfen.", "warning");
+            cashLimitWarned = true;
+        }
+    }
+}

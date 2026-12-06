@@ -1,0 +1,542 @@
+@page "/statistics"
+@attribute [StreamRendering]
+@inject StatisticsService StatisticsService
+@inject JournalService Journal
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject OrderService Orders
+@inject PrinterService Printers
+@inject ToastService ToastService
+
+<PageTitle>Statistik - LynxServe</PageTitle>
+
+<AdminGate>
+
+<h1>Statistik</h1>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <select class="form-select w-auto" @bind="period" @bind:after="LoadStatsAsync">
+        <option value="today">Heute</option>
+        <option value="yesterday">Gestern</option>
+        <option value="week">Letzte 7 Tage</option>
+        <option value="month">Dieser Monat</option>
+        <option value="all">Gesamter Zeitraum</option>
+        <option value="custom">Benutzerdefiniert</option>
+    </select>
+    @if (period == "custom")
+    {
+        <input class="form-control w-auto" type="date" @bind="customFrom" @bind:after="LoadStatsAsync" />
+        <span class="text-muted">bis</span>
+        <input class="form-control w-auto" type="date" @bind="customTo" @bind:after="LoadStatsAsync" />
+    }
+    <button class="btn btn-outline-primary" @onclick="CreateZReportAsync" disabled="@zReportBusy">
+        @(zReportBusy ? "Wird erstellt..." : "Z-Report erstellen")
+    </button>
+    <button class="btn btn-outline-secondary" @onclick="ExportStatsAsync" disabled="@(stats is null)">
+        CSV speichern
+    </button>
+    @if (!string.IsNullOrEmpty(zReportMessage))
+    {
+        <span class="text-success">@zReportMessage</span>
+    }
+</div>
+
+@if (stats is null)
+{
+    <p>Lade Statistik...</p>
+}
+else
+{
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md">
+            <div class="card text-center stat-metric revenue"><div class="card-body">
+                <div class="fs-4 fw-bold">@stats.Revenue.ToString("C")</div>
+                <div class="text-muted">Umsatz gesamt</div>
+            </div></div>
+        </div>
+        <div class="col-6 col-md">
+            <div class="card text-center stat-metric paid"><div class="card-body">
+                <div class="fs-4 fw-bold">@stats.PaidRevenue.ToString("C")</div>
+                <div class="text-muted">Bezahlt</div>
+            </div></div>
+        </div>
+        <div class="col-6 col-md">
+            <div class="card text-center stat-metric unpaid" style="cursor: pointer;" @onclick="ShowUnpaidModalAsync">
+                <div class="card-body">
+                    <div class="fs-4 fw-bold">@stats.UnpaidRevenue.ToString("C")</div>
+                    <div class="text-muted">Offen (nicht bezahlt)</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md">
+            <div class="card text-center stat-metric units"><div class="card-body">
+                <div class="fs-4 fw-bold">@stats.UnitCount</div>
+                <div class="text-muted">Verkaufte Einheiten (@stats.OrderCount Positionen)</div>
+            </div></div>
+        </div>
+        <div class="col-6 col-md">
+            <div class="card text-center stat-metric cancel"><div class="card-body">
+                <div class="fs-4 fw-bold">@stats.CancellationTotal.ToString("C")</div>
+                <div class="text-muted">Stornierungen</div>
+            </div></div>
+        </div>
+        <div class="col-6 col-md">
+            <div class="card text-center stat-metric days"><div class="card-body">
+                <div class="fs-4 fw-bold">@((stats.To - stats.From).Days)</div>
+                <div class="text-muted">Tage im Zeitraum</div>
+            </div></div>
+        </div>
+        <div class="col-6 col-md">
+            <div class="card text-center stat-metric tip"><div class="card-body">
+                <div class="fs-4 fw-bold">@stats.TipTotal.ToString("C")</div>
+                <div class="text-muted">Trinkgeld</div>
+            </div></div>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-6">
+            <div class="card h-100"><div class="card-body">
+                <h5 class="card-title">Meistverkaufte Artikel</h5>
+                <table class="table table-sm table-striped">
+                    <thead><tr>
+                        <th><button type="button" class="sort-btn" @onclick='() => ToggleSort("top", "label")'>Artikel @SortMark("top", "label")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("top", "menge")'>Menge @SortMark("top", "menge")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("top", "umsatz")'>Umsatz @SortMark("top", "umsatz")</button></th>
+                    </tr></thead>
+                    <tbody>
+                    @foreach (var item in SortedGroups(stats.TopProducts, "top"))
+                    {
+                        <tr>
+                            <td>@item.Label</td>
+                            <td class="text-end">@item.Quantity</td>
+                            <td class="text-end">@item.Revenue.ToString("C")</td>
+                        </tr>
+                    }
+                    @if (stats.TopProducts.Count == 0)
+                    {
+                        <tr><td colspan="3" class="text-muted">Keine Verkäufe im Zeitraum.</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div></div>
+        </div>
+        <div class="col-lg-6">
+            <div class="card h-100"><div class="card-body">
+                <h5 class="card-title">Nach Bedienung</h5>
+                <table class="table table-sm table-striped">
+                    <thead><tr>
+                        <th><button type="button" class="sort-btn" @onclick='() => ToggleSort("user", "label")'>Benutzer @SortMark("user", "label")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("user", "menge")'>Menge @SortMark("user", "menge")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("user", "umsatz")'>Umsatz @SortMark("user", "umsatz")</button></th>
+                    </tr></thead>
+                    <tbody>
+                    @foreach (var item in SortedGroups(stats.ByUser, "user"))
+                    {
+                        <tr>
+                            <td>@item.Label</td>
+                            <td class="text-end">@item.Quantity</td>
+                            <td class="text-end">@item.Revenue.ToString("C")</td>
+                        </tr>
+                    }
+                    @if (stats.ByUser.Count == 0)
+                    {
+                        <tr><td colspan="3" class="text-muted">Keine Verkäufe im Zeitraum.</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div></div>
+        </div>
+        <div class="col-lg-6">
+            <div class="card h-100"><div class="card-body">
+                <h5 class="card-title">Nach Kategorie</h5>
+                <table class="table table-sm table-striped">
+                    <thead><tr>
+                        <th><button type="button" class="sort-btn" @onclick='() => ToggleSort("category", "label")'>Kategorie @SortMark("category", "label")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("category", "menge")'>Menge @SortMark("category", "menge")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("category", "umsatz")'>Umsatz @SortMark("category", "umsatz")</button></th>
+                    </tr></thead>
+                    <tbody>
+                    @foreach (var item in SortedGroups(stats.ByCategory, "category"))
+                    {
+                        <tr>
+                            <td>@item.Label</td>
+                            <td class="text-end">@item.Quantity</td>
+                            <td class="text-end">@item.Revenue.ToString("C")</td>
+                        </tr>
+                    }
+                    @if (stats.ByCategory.Count == 0)
+                    {
+                        <tr><td colspan="3" class="text-muted">Keine Verkäufe im Zeitraum.</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div></div>
+        </div>
+        <div class="col-lg-6">
+            <div class="card h-100"><div class="card-body">
+                <h5 class="card-title">Nach Tisch</h5>
+                <table class="table table-sm table-striped">
+                    <thead><tr>
+                        <th><button type="button" class="sort-btn" @onclick='() => ToggleSort("table", "label")'>Tisch @SortMark("table", "label")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("table", "menge")'>Menge @SortMark("table", "menge")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("table", "umsatz")'>Umsatz @SortMark("table", "umsatz")</button></th>
+                    </tr></thead>
+                    <tbody>
+                    @foreach (var item in SortedGroups(stats.ByTable, "table"))
+                    {
+                        <tr>
+                            <td>@item.Label</td>
+                            <td class="text-end">@item.Quantity</td>
+                            <td class="text-end">@item.Revenue.ToString("C")</td>
+                        </tr>
+                    }
+                    @if (stats.ByTable.Count == 0)
+                    {
+                        <tr><td colspan="3" class="text-muted">Keine Verkäufe im Zeitraum.</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div></div>
+        </div>
+        <div class="col-12">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title">Nach Tag</h5>
+                <table class="table table-sm table-striped">
+                    <thead><tr>
+                        <th><button type="button" class="sort-btn" @onclick='() => ToggleSort("day", "datum")'>Datum @SortMark("day", "datum")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("day", "menge")'>Menge @SortMark("day", "menge")</button></th>
+                        <th class="text-end"><button type="button" class="sort-btn" @onclick='() => ToggleSort("day", "umsatz")'>Umsatz @SortMark("day", "umsatz")</button></th>
+                    </tr></thead>
+                    <tbody>
+                    @foreach (var day in SortedDays(stats.ByDay, "day"))
+                    {
+                        <tr>
+                            <td>@day.Day.ToString("ddd, dd.MM.yyyy", System.Globalization.CultureInfo.GetCultureInfo("de-DE"))</td>
+                            <td class="text-end">@day.Quantity</td>
+                            <td class="text-end">@day.Revenue.ToString("C")</td>
+                        </tr>
+                    }
+                    @if (stats.ByDay.Count == 0)
+                    {
+                        <tr><td colspan="3" class="text-muted">Keine Verkäufe im Zeitraum.</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div></div>
+        </div>
+    </div>
+}
+
+<div class="card border-danger mt-4">
+    <div class="card-body">
+        <h5 class="card-title text-danger">Gefahrenzone</h5>
+        <p class="text-muted mb-3">
+            Setzt alle Testdaten zurück: Bestellungen, Tischzahlungen, Journal-Einträge und Z-Reports werden unwiderruflich gelöscht.
+            Artikel, Benutzer, Optionsgruppen und Einstellungen bleiben erhalten.
+        </p>
+        @if (!confirmReset)
+        {
+            <button class="btn btn-danger" @onclick="() => confirmReset = true">Testdaten zurücksetzen</button>
+        }
+        else
+        {
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <input class="form-control w-auto" placeholder="LÖSCHEN" @bind="resetInput" />
+                <button class="btn btn-danger" @onclick="ResetDataAsync"
+                        disabled="@(resetBusy || resetInput != "LÖSCHEN")">
+                    @(resetBusy ? "Wird gelöscht..." : "Endgültig löschen")
+                </button>
+                <button class="btn btn-secondary" @onclick="CancelReset">Abbrechen</button>
+            </div>
+            <small class="text-muted d-block mt-2">Zur Bestätigung bitte <strong>LÖSCHEN</strong> eintippen.</small>
+        }
+        @if (!string.IsNullOrEmpty(resetMessage))
+        {
+            <div class="alert @(resetSuccessful ? "alert-success" : "alert-danger") py-2 mt-2 mb-0">@resetMessage</div>
+        }
+    </div>
+</div>
+
+</AdminGate>
+
+@if (showUnpaidModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Offene Bestellungen</h5>
+                    <button type="button" class="btn-close" @onclick="() => showUnpaidModal = false"></button>
+                </div>
+                <div class="modal-body">
+                    @if (unpaidOrders is null)
+                    {
+                        <p>Lade...</p>
+                    }
+                    else if (unpaidOrders.Count == 0)
+                    {
+                        <p class="text-muted">Keine offenen Bestellungen.</p>
+                    }
+                    else
+                    {
+                        <div style="max-height: 400px; overflow-y: auto;">
+                            @foreach (var tableGroup in unpaidOrders.GroupBy(o => o.TableNumber))
+                            {
+                                <div class="mb-3">
+                                    <strong>@(tableGroup.Key == 0 ? "THEKE" : $"TISCH {tableGroup.Key}")</strong>
+                                    <ul class="list-unstyled ms-3 mb-0">
+                                        @foreach (var itemGroup in tableGroup.GroupBy(o => new { o.ProductName, o.OptionsText, o.Note }))
+                                        {
+                                            var count = itemGroup.Count();
+                                            var prefix = count > 1 ? $"{count}x " : string.Empty;
+                                            <li>@prefix@itemGroup.Key.ProductName
+                                                @if (!string.IsNullOrWhiteSpace(itemGroup.Key.OptionsText))
+                                                {
+                                                    <span class="text-muted">(@itemGroup.Key.OptionsText)</span>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(itemGroup.Key.Note))
+                                                {
+                                                    <span class="text-muted">W: @itemGroup.Key.Note</span>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                </div>
+                            }
+                        </div>
+                        <hr />
+                        <div class="d-flex justify-content-between fw-bold">
+                            <span>Summe:</span>
+                            <span>@unpaidOrders.Sum(o => o.UnitPrice * o.Quantity).ToString("C")</span>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="() => showUnpaidModal = false">OK</button>
+                    <button type="button" class="btn btn-primary" @onclick="PrintUnpaidAsync" disabled="@(unpaidOrders is null || unpaidOrders.Count == 0)">Drucken</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private SalesStats? stats;
+    private string period = "today";
+    private bool zReportBusy;
+    private string? zReportMessage;
+    private DateTime customFrom = DateTime.Today;
+    private DateTime customTo = DateTime.Today;
+    private bool confirmReset;
+    private bool resetBusy;
+    private bool resetSuccessful;
+    private string resetInput = string.Empty;
+    private string? resetMessage;
+    private bool showUnpaidModal;
+    private List<Order>? unpaidOrders;
+
+    private sealed class SortState
+    {
+        public string Key = "umsatz";
+        public bool Desc = true;
+    }
+
+    private readonly Dictionary<string, SortState> sorts = new()
+    {
+        ["top"] = new(),
+        ["user"] = new(),
+        ["category"] = new(),
+        ["table"] = new(),
+        ["day"] = new() { Key = "datum", Desc = false }
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadStatsAsync();
+    }
+
+    private async Task LoadStatsAsync()
+    {
+        var (from, to) = GetPeriod();
+        if (period == "all")
+        {
+            from = await StatisticsService.GetDataStartAsync();
+        }
+
+        stats = await StatisticsService.GetStatsAsync(from, to);
+    }
+
+    private (DateTime From, DateTime To) GetPeriod()
+    {
+        var now = DateTime.Now;
+        var today = now.Date;
+        return period switch
+        {
+            "yesterday" => (today.AddDays(-1), today),
+            "week" => (today.AddDays(-6), today.AddDays(1)),
+            "month" => (new DateTime(today.Year, today.Month, 1), today.AddDays(1)),
+            "all" => (new DateTime(2000, 1, 1), today.AddDays(1)),
+            "custom" => customTo < customFrom
+                ? (customFrom, customFrom.AddDays(1))
+                : (customFrom, customTo.AddDays(1)),
+            _ => (today, today.AddDays(1))
+        };
+    }
+
+    private async Task ExportStatsAsync()
+    {
+        if (stats is null)
+        {
+            return;
+        }
+
+        static string Money(decimal value) => value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+
+        var lines = new List<string>
+        {
+            "LynxServe Statistik",
+            $"Zeitraum;{stats.From:dd.MM.yyyy};{stats.To.AddDays(-1):dd.MM.yyyy}",
+            $"Umsatz;{Money(stats.Revenue)}",
+            $"Verkaufte Einheiten;{stats.UnitCount}",
+            $"Positionen;{stats.OrderCount}",
+            $"Stornierungen;{Money(stats.CancellationTotal)}",
+            $"Trinkgeld;{Money(stats.TipTotal)}",
+            "",
+            "Meistverkaufte Artikel",
+            "Artikel;Menge;Umsatz"
+        };
+        lines.AddRange(stats.TopProducts.Select(g => $"{g.Label};{g.Quantity};{Money(g.Revenue)}"));
+        lines.Add("");
+        lines.Add("Nach Bedienung");
+        lines.Add("Benutzer;Menge;Umsatz");
+        lines.AddRange(stats.ByUser.Select(g => $"{g.Label};{g.Quantity};{Money(g.Revenue)}"));
+        lines.Add("");
+        lines.Add("Nach Kategorie");
+        lines.Add("Kategorie;Menge;Umsatz");
+        lines.AddRange(stats.ByCategory.Select(g => $"{g.Label};{g.Quantity};{Money(g.Revenue)}"));
+        lines.Add("");
+        lines.Add("Nach Tisch");
+        lines.Add("Tisch;Menge;Umsatz");
+        lines.AddRange(stats.ByTable.Select(g => $"{g.Label};{g.Quantity};{Money(g.Revenue)}"));
+        lines.Add("");
+        lines.Add("Nach Tag");
+        lines.Add("Datum;Menge;Umsatz");
+        var de = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        lines.AddRange(stats.ByDay.Select(d => $"{d.Day.ToString("ddd, dd.MM.yyyy", de)};{d.Quantity};{Money(d.Revenue)}"));
+
+        await JS.InvokeVoidAsync(
+            "lynxServe.downloadTextFile",
+            $"lynxserve-statistik-{stats.From:yyyyMMdd}-{stats.To.AddDays(-1):yyyyMMdd}.csv",
+            "\uFEFF" + string.Join("\r\n", lines));
+    }
+
+    private void CancelReset()
+    {
+        confirmReset = false;
+        resetInput = string.Empty;
+        resetMessage = null;
+    }
+
+    private async Task ResetDataAsync()
+    {
+        resetBusy = true;
+        resetMessage = null;
+        try
+        {
+            await Orders.ResetOperationalDataAsync();
+            resetSuccessful = true;
+            resetMessage = "Alle Testdaten wurden gelöscht.";
+            confirmReset = false;
+            resetInput = string.Empty;
+            await LoadStatsAsync();
+        }
+        finally
+        {
+            resetBusy = false;
+        }
+    }
+
+    private async Task CreateZReportAsync()
+    {
+        zReportBusy = true;
+        zReportMessage = null;
+        try
+        {
+            var report = await Journal.CreateZReportAsync();
+            zReportMessage = $"Z-Report #{report.Number} erstellt ({report.Total:C}).";
+        }
+        finally
+        {
+            zReportBusy = false;
+        }
+    }
+
+    private async Task ShowUnpaidModalAsync()
+    {
+        showUnpaidModal = true;
+        unpaidOrders = null;
+        unpaidOrders = await Orders.GetUnpaidOrdersAsync();
+    }
+
+    private async Task PrintUnpaidAsync()
+    {
+        if (unpaidOrders is null || unpaidOrders.Count == 0)
+        {
+            return;
+        }
+
+        var ok = await Printers.PrintUnpaidOrdersAsync(unpaidOrders);
+        if (ok)
+        {
+            ToastService.Show("Offene Bestellungen gedruckt.", "success");
+            showUnpaidModal = false;
+        }
+        else
+        {
+            ToastService.Show("Kein Drucker konfiguriert oder Druck fehlgeschlagen.", "error");
+        }
+    }
+
+    private void ToggleSort(string table, string key)
+    {
+        var state = sorts[table];
+        if (state.Key == key)
+        {
+            state.Desc = !state.Desc;
+        }
+        else
+        {
+            state.Key = key;
+            state.Desc = key is "umsatz" or "menge";
+        }
+    }
+
+    private string SortMark(string table, string key)
+    {
+        var state = sorts[table];
+        return state.Key == key ? (state.Desc ? " ▼" : " ▲") : "";
+    }
+
+    private IEnumerable<SalesGroup> SortedGroups(List<SalesGroup> items, string table)
+    {
+        var state = sorts[table];
+        return state.Key switch
+        {
+            "label" => state.Desc ? items.OrderByDescending(g => g.Label) : items.OrderBy(g => g.Label),
+            "menge" => state.Desc ? items.OrderByDescending(g => g.Quantity) : items.OrderBy(g => g.Quantity),
+            _ => state.Desc ? items.OrderByDescending(g => g.Revenue) : items.OrderBy(g => g.Revenue)
+        };
+    }
+
+    private IEnumerable<SalesDay> SortedDays(List<SalesDay> items, string table)
+    {
+        var state = sorts[table];
+        return state.Key switch
+        {
+            "datum" => state.Desc ? items.OrderByDescending(d => d.Day) : items.OrderBy(d => d.Day),
+            "menge" => state.Desc ? items.OrderByDescending(d => d.Quantity) : items.OrderBy(d => d.Quantity),
+            _ => state.Desc ? items.OrderByDescending(d => d.Revenue) : items.OrderBy(d => d.Revenue)
+        };
+    }
+}

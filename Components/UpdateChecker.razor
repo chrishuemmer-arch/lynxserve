@@ -1,0 +1,76 @@
+@using LynxServe.Services
+@inject UpdateService UpdateService
+@inject ToastService ToastService
+@inject UserAccessService UserAccess
+@inject AdminAccessService AdminAccess
+@inject IJSRuntime JS
+
+@code {
+    private UpdateInfo? updateInfo;
+    private bool isChecking = false;
+    private bool updateAvailable = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Check for updates on startup (after a delay to not block UI)
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2000); // Wait 2 seconds after startup
+            await CheckForUpdates();
+        });
+    }
+
+    private async Task CheckForUpdates()
+    {
+        if (isChecking) return;
+        isChecking = true;
+
+        try
+        {
+            updateInfo = await UpdateService.CheckForUpdateAsync();
+            updateAvailable = updateInfo != null;
+
+            if (updateAvailable && updateInfo != null)
+            {
+                // Show notification to admin users
+                if (AdminAccess.IsAuthenticated)
+                {
+                    ToastService.Show($"Update verfügbar: Version {updateInfo.Version}", "info");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // Silent fail - don't show error to user
+            Console.WriteLine($"Update check failed: {ex.Message}");
+        }
+        finally
+        {
+            isChecking = false;
+        }
+    }
+
+    public async Task<bool> InstallUpdate()
+    {
+        if (updateInfo == null) return false;
+
+        try
+        {
+            var downloadPath = Path.Combine(Path.GetTempPath(), $"LynxServe-Setup-{updateInfo.Version}.exe");
+            var success = await UpdateService.DownloadUpdateAsync(updateInfo, downloadPath);
+
+            if (success)
+            {
+                // Launch installer
+                await JS.InvokeVoidAsync("eval", $"window.open('file:///{downloadPath.Replace('\\', '/')}', '_blank')");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            ToastService.Show($"Update fehlgeschlagen: {ex.Message}", "error");
+        }
+
+        return false;
+    }
+}

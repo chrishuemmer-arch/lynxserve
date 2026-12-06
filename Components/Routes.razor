@@ -1,0 +1,68 @@
+﻿@inject IJSRuntime JS
+@inject NavigationManager Nav
+@inject AdminAccessService AdminAccess
+@implements IDisposable
+
+<Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+    <Found Context="routeData">
+        @if (!initialized)
+        {
+            <p class="p-4">Betriebsmodus wird geladen ...</p>
+        }
+        else if (IsAdminPage(routeData.PageType) && !isAdmin)
+        {
+            <LayoutView Layout="typeof(Layout.MainLayout)">
+                <div class="alert alert-warning mt-4" role="alert">
+                    Diese Seite ist nur im Admin-Modus verfügbar.
+                </div>
+            </LayoutView>
+        }
+        else
+        {
+            <RouteView RouteData="routeData"
+                       DefaultLayout="typeof(Layout.MainLayout)" />
+        }
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+</Router>
+
+@code {
+    private bool initialized;
+    private bool isAdmin;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        Nav.LocationChanged += OnLocationChanged;
+        await LoadMode();
+        initialized = true;
+        StateHasChanged();
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadMode();
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadMode()
+    {
+        await AdminAccess.LoadAsync();
+        isAdmin = AdminAccess.IsAuthenticated;
+    }
+
+    private static bool IsAdminPage(Type pageType) =>
+        pageType == typeof(Pages.Articles) || pageType == typeof(Pages.Journal);
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+}

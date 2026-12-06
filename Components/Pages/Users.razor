@@ -1,0 +1,214 @@
+@page "/users"
+@inject UserService UserService
+
+<AdminGate>
+
+<h1>Benutzerverwaltung</h1>
+<p class="text-muted">Benutzer melden sich bei App-Start als „Bedienung" an. Jede Person kann ihre eigene Hintergrundfarbe wählen.</p>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h2 class="h5">@(editingUserId == 0 ? "Benutzer hinzufügen" : "Benutzer bearbeiten")</h2>
+        <div class="row g-3 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label" for="userName">Name</label>
+                <input id="userName" class="form-control" maxlength="30" @bind="editName" @bind:event="oninput" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="userPin">PIN</label>
+                <input id="userPin" class="form-control" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+                       autocorrect="off" autocapitalize="off" spellcheck="false"
+                       data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                       @bind="editPin" @bind:event="oninput"
+                       placeholder="@(editingUserId == 0 ? "4–8 Ziffern" : "Leer = unverändert")" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="userColor">Hintergrundfarbe</label>
+                <input id="userColor" class="form-control form-control-color" type="color"
+                       @bind="editColor" @bind:event="oninput" title="Hintergrundfarbe des Benutzers" />
+            </div>
+            <div class="col-md-2 d-flex gap-2">
+                <button class="btn btn-primary" @onclick="SaveUser">Speichern</button>
+                @if (editingUserId != 0)
+                {
+                    <button class="btn btn-secondary" @onclick="ResetForm">Neu</button>
+                }
+            </div>
+        </div>
+        @if (!string.IsNullOrEmpty(message))
+        {
+            <div class="alert alert-success mt-3 mb-0">@message</div>
+        }
+    </div>
+</div>
+
+@if (users is null)
+{
+    <p>Benutzer werden geladen ...</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Farbe</th>
+                    <th>Status</th>
+                    <th class="text-end">Aktionen</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var user in users)
+                {
+                    <tr class="@(user.IsActive ? "" : "text-muted")">
+                        <td>@user.Name</td>
+                        <td>
+                            <span class="article-color-preview" style="background-color: @user.BackgroundColor"></span>
+                            <small>@user.BackgroundColor</small>
+                        </td>
+                        <td>
+                            @if (user.IsActive)
+                            {
+                                <span class="badge text-bg-success">Aktiv</span>
+                            }
+                            else
+                            {
+                                <span class="badge text-bg-secondary">Deaktiviert</span>
+                            }
+                        </td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-primary" @onclick="() => EditUser(user)">
+                                Bearbeiten
+                            </button>
+                            <button class="btn btn-sm btn-outline-secondary ms-1" @onclick="() => ToggleActive(user)">
+                                @(user.IsActive ? "Deaktivieren" : "Aktivieren")
+                            </button>
+                            @if (confirmDeleteUserId == user.Id)
+                            {
+                                <button class="btn btn-sm btn-danger ms-1" @onclick="() => DeleteUser(user)">
+                                    Wirklich löschen
+                                </button>
+                                <button class="btn btn-sm btn-secondary ms-1" @onclick="() => confirmDeleteUserId = null">
+                                    Abbrechen
+                                </button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-sm btn-outline-danger ms-1" @onclick="() => confirmDeleteUserId = user.Id">
+                                    Löschen
+                                </button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+</AdminGate>
+
+@code {
+    private List<AppUser>? users;
+    private int editingUserId;
+    private string editName = string.Empty;
+    private string editPin = string.Empty;
+    private string editColor = "#f8f9fa";
+    private string? message;
+    private int? confirmDeleteUserId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUsers();
+    }
+
+    private async Task LoadUsers()
+    {
+        users = await UserService.GetUsersAsync(includeInactive: true);
+    }
+
+    private void EditUser(AppUser user)
+    {
+        editingUserId = user.Id;
+        editName = user.Name;
+        editPin = string.Empty;
+        editColor = user.BackgroundColor;
+        message = null;
+    }
+
+    private void ResetForm()
+    {
+        editingUserId = 0;
+        editName = string.Empty;
+        editPin = string.Empty;
+        editColor = "#f8f9fa";
+        message = null;
+    }
+
+    private async Task SaveUser()
+    {
+        message = null;
+        if (string.IsNullOrWhiteSpace(editName))
+        {
+            message = "Bitte einen Namen eingeben.";
+            return;
+        }
+
+        if (await UserService.NameExistsAsync(editName, editingUserId == 0 ? null : editingUserId))
+        {
+            message = $"Der Name „{editName.Trim()}“ ist bereits vergeben.";
+            return;
+        }
+
+        if (editingUserId == 0)
+        {
+            if (!PinHasher.IsValidPin(editPin))
+            {
+                message = "Die PIN muss aus 4 bis 8 Ziffern bestehen.";
+                return;
+            }
+
+            await UserService.CreateAsync(editName, editPin, editColor);
+            message = $"Benutzer „{editName.Trim()}“ angelegt.";
+        }
+        else
+        {
+            await UserService.UpdateAsync(editingUserId, editName, editColor);
+            if (!string.IsNullOrEmpty(editPin))
+            {
+                if (!PinHasher.IsValidPin(editPin))
+                {
+                    message = "Die neue PIN muss aus 4 bis 8 Ziffern bestehen.";
+                    return;
+                }
+
+                await UserService.SetPinAsync(editingUserId, editPin);
+            }
+
+            message = $"Benutzer „{editName.Trim()}“ gespeichert.";
+        }
+
+        editPin = string.Empty;
+        await LoadUsers();
+    }
+
+    private async Task ToggleActive(AppUser user)
+    {
+        await UserService.SetActiveAsync(user.Id, !user.IsActive);
+        await LoadUsers();
+    }
+
+    private async Task DeleteUser(AppUser user)
+    {
+        await UserService.DeleteAsync(user.Id);
+        confirmDeleteUserId = null;
+        if (editingUserId == user.Id)
+        {
+            ResetForm();
+        }
+
+        message = $"Benutzer „{user.Name}“ wurde gelöscht.";
+        await LoadUsers();
+    }
+}

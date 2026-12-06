@@ -1,0 +1,16 @@
+# Build output
+bin/
+bin-ef/
+obj/
+publish/
+
+# Datenbank und Backups
+*.db
+*.db-shm
+*.db-wal
+backups/
+
+# IDE
+.vs/
+.vscode/
+*.user

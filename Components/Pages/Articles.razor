@@ -1,0 +1,655 @@
+@page "/articles"
+@inject ProductService ProductService
+
+<AdminGate>
+
+<h1>Artikelverwaltung</h1>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h2 class="h5">@(editingProduct.Id == 0 ? "Artikel hinzufügen" : "Artikel bearbeiten")</h2>
+        <div class="row g-3 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label" for="productName">Name</label>
+                <input id="productName" class="form-control" maxlength="50" @bind="editingProduct.Name" @bind:event="oninput" @onkeydown="HandleFormKeyDown" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="productPrice">Preis</label>
+                <input id="productPrice" class="form-control" type="number" step="0.01" min="0" @bind="editingProduct.Price" @bind:event="oninput" @onkeydown="HandleFormKeyDown"
+                       autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                       data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="productCategory">Kategorie</label>
+                <select id="productCategory" class="form-select" @bind="editingProduct.Category">
+                    <option value="@ProductCategory.Speise">Speise</option>
+                    <option value="@ProductCategory.Getraenk">Getränk</option>
+                    <option value="@ProductCategory.Kaffee">Kaffee</option>
+                    <option value="@ProductCategory.Kuchen">Kuchen</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="buttonColor">Buttonfarbe</label>
+                <input id="buttonColor" class="form-control form-control-color" type="color"
+                        @bind="editingProduct.ButtonColor" @bind:event="oninput" title="Eigene Buttonfarbe" @onkeydown="HandleFormKeyDown" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="stockQuantity">Vorrat</label>
+                <input id="stockQuantity" class="form-control" type="number" min="0"
+                       @bind="editingProduct.StockQuantity" @bind:event="oninput" placeholder="unbegrenzt" @onkeydown="HandleFormKeyDown"
+                       autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                       data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="baseProduct">Basis-Artikel (optional)</label>
+                <select id="baseProduct" class="form-select" @bind="editingProduct.BaseProductId">
+                    <option value="">Kein (eigener Vorrat)</option>
+                    @foreach (var product in products?.Where(p => p.Id != editingProduct.Id && p.Category == editingProduct.Category) ?? [])
+                    {
+                        <option value="@product.Id">@product.Name</option>
+                    }
+                </select>
+                <div class="form-text small">Wenn gesetzt, wird der Vorrat von diesem Artikel abgezogen</div>
+            </div>
+            <div class="col-md-1 d-flex align-items-center">
+                <div class="form-check">
+                    <input id="productActive" class="form-check-input" type="checkbox" @bind="editingProduct.IsActive" />
+                    <label class="form-check-label" for="productActive">Verfügbar</label>
+                </div>
+            </div>
+            <div class="col-md-1 d-flex align-items-center">
+                <div class="form-check">
+                    <input id="isBaseProduct" class="form-check-input" type="checkbox" @bind="editingProduct.IsBaseProduct" />
+                    <label class="form-check-label" for="isBaseProduct">Nur Basis</label>
+                </div>
+            </div>
+            <div class="col-md-1 d-flex gap-2">
+                <button class="btn btn-primary" @onclick="SaveProduct">Speichern</button>
+                @if (editingProduct.Id != 0)
+                {
+                    <button class="btn btn-secondary" @onclick="ResetForm">Neu</button>
+                }
+            </div>
+        </div>
+        @if (!string.IsNullOrEmpty(message))
+        {
+            <div class="alert alert-success mt-3 mb-0">@message</div>
+        }
+    </div>
+</div>
+
+@if (products is null)
+{
+    <p>Artikel werden geladen ...</p>
+}
+else
+{
+    <div class="row g-4 align-items-start">
+        <div class="col-lg-7 col-xl-8">
+            @if (selectedProductIds.Count > 0)
+            {
+                <div class="d-flex align-items-center gap-2 mb-2 p-2 border rounded bg-light">
+                    <strong>@selectedProductIds.Count Artikel ausgewählt</strong>
+                    <input type="color" class="form-control form-control-color" @bind="bulkColor" @bind:event="oninput" title="Farbe für alle ausgewählten" />
+                    <button class="btn btn-sm btn-primary" @onclick="ApplyBulkColor">Farbe zuweisen</button>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => selectedProductIds.Clear()">Auswahl aufheben</button>
+                    <span class="vr mx-1"></span>
+                    <span class="text-muted small text-nowrap">Optionsgruppe:</span>
+                    <select class="form-select form-select-sm" style="max-width: 12rem" @bind="bulkGroupId">
+                        <option value="0">Gruppe wählen</option>
+                        @foreach (var group in allOptionGroups)
+                        {
+                            <option value="@group.Id">@group.Name</option>
+                        }
+                    </select>
+                    <button class="btn btn-sm btn-outline-primary" @onclick="AssignBulkGroup" disabled="@(bulkGroupId == 0)">Zuweisen</button>
+                    <button class="btn btn-sm btn-outline-danger" @onclick="RemoveBulkGroup" disabled="@(bulkGroupId == 0)">Entfernen</button>
+                    <span class="vr mx-1"></span>
+                    <button class="btn btn-sm btn-outline-success" @onclick="() => SetBulkActive(true)">Aktivieren</button>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => SetBulkActive(false)">Deaktivieren</button>
+                </div>
+            }
+            <div class="table-responsive">
+                <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th colspan="7" class="text-muted">Artikel per Drag-and-drop anordnen</th>
+                </tr>
+                <tr>
+                    <th style="width: 2rem"></th>
+                    <th>Artikel</th>
+                    <th>Preis</th>
+                    <th>Vorrat</th>
+                    <th>Farbe</th>
+                    <th colspan="2" class="text-end">Aktionen</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var category in Enum.GetValues<ProductCategory>())
+                {
+                    <tr class="table-secondary"><th colspan="7">@GetCategoryText(category)</th></tr>
+                    @foreach (var product in products.Where(product => product.Category == category && !product.IsBaseProduct))
+                    {
+                        <tr draggable="true" class="@(product.IsActive ? "" : "table-light text-muted")"
+                            @ondragstart="() => draggedProductId = product.Id"
+                            @ondragover:preventDefault
+                            @ondrop="() => DropProduct(product)">
+                            <td>
+                                <input type="checkbox" class="form-check-input"
+                                       checked="@selectedProductIds.Contains(product.Id)"
+                                       @onchange="e => ToggleProductSelection(product.Id, e)" />
+                            </td>
+                            <td class="drag-handle">☷ @product.Name @if (!product.IsActive) { <span class="badge text-bg-secondary ms-1">nicht verfügbar</span> }</td>
+                            <td>@product.Price.ToString("C")</td>
+                            <td>
+                                @{ 
+                                    var displayStock = product.BaseProductId.HasValue
+                                        ? products.FirstOrDefault(p => p.Id == product.BaseProductId.Value)?.StockQuantity
+                                        : product.StockQuantity;
+                                    var baseName = product.BaseProductId.HasValue
+                                        ? products.FirstOrDefault(p => p.Id == product.BaseProductId.Value)?.Name
+                                        : null;
+                                }
+                                @if (displayStock is null)
+                                {
+                                    <span>unbegrenzt</span>
+                                }
+                                else if (displayStock <= 5)
+                                {
+                                    <span class="text-warning fw-semibold">@displayStock (niedrig)</span>
+                                }
+                                else
+                                {
+                                    @displayStock
+                                }
+                                @if (baseName is not null)
+                                {
+                                    <div class="small text-muted">von: @baseName</div>
+                                }
+                            </td>
+                            <td>
+                                <span class="article-color-preview" style="background-color: @GetProductColor(product)" title="@GetProductColor(product)"></span>
+                                <small>@GetProductColor(product)</small>
+                                <button class="btn btn-sm btn-outline-secondary ms-2" @onclick="() => CopyColor(product)">
+                                    Farbe übernehmen
+                                </button>
+                            </td>
+                            <td colspan="2" class="text-end">
+                                <button class="btn btn-sm btn-outline-primary" @onclick="() => EditProduct(product)">
+                                    Bearbeiten
+                                </button>
+                                @if (confirmDeleteProductId == product.Id)
+                                {
+                                    <button class="btn btn-sm btn-danger ms-1" @onclick="() => DeleteProduct(product)">
+                                        Wirklich löschen
+                                    </button>
+                                    <button class="btn btn-sm btn-secondary ms-1" @onclick="() => confirmDeleteProductId = null">
+                                        Abbrechen
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-outline-danger ms-1" @onclick="() => confirmDeleteProductId = product.Id">
+                                        Löschen
+                                    </button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+                @if (products.Any(p => p.IsBaseProduct))
+                {
+                    <tr class="table-secondary"><th colspan="7">Basis-Artikel (nicht verkaufbar)</th></tr>
+                    @foreach (var product in products.Where(p => p.IsBaseProduct))
+                    {
+                        <tr class="table-light">
+                            <td></td>
+                            <td>@product.Name <span class="badge text-bg-info ms-1">Basis</span></td>
+                            <td>@product.Price.ToString("C")</td>
+                            <td>
+                                @if (product.StockQuantity is null)
+                                {
+                                    <span>unbegrenzt</span>
+                                }
+                                else if (product.StockQuantity <= 5)
+                                {
+                                    <span class="text-warning fw-semibold">@product.StockQuantity (niedrig)</span>
+                                }
+                                else
+                                {
+                                    @product.StockQuantity
+                                }
+                            </td>
+                            <td>
+                                <span class="article-color-preview" style="background-color: @GetProductColor(product)" title="@GetProductColor(product)"></span>
+                                <small>@GetProductColor(product)</small>
+                            </td>
+                            <td colspan="2" class="text-end">
+                                <button class="btn btn-sm btn-outline-primary" @onclick="() => EditProduct(product)">
+                                    Bearbeiten
+                                </button>
+                                @if (confirmDeleteProductId == product.Id)
+                                {
+                                    <button class="btn btn-sm btn-danger ms-1" @onclick="() => DeleteProduct(product)">
+                                        Wirklich löschen
+                                    </button>
+                                    <button class="btn btn-sm btn-secondary ms-1" @onclick="() => confirmDeleteProductId = null">
+                                        Abbrechen
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-outline-danger ms-1" @onclick="() => confirmDeleteProductId = product.Id">
+                                        Löschen
+                                    </button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="col-lg-5 col-xl-4">
+            <div class="card">
+                <div class="card-body">
+            <h2 class="h5">Artikeloptionen und Beilagengruppen</h2>
+            <p class="text-muted">Optionsgruppen können hier unabhängig angelegt und später mehreren Artikeln zugeordnet werden.</p>
+            <select class="form-select mb-3" @bind="optionProductId" @bind:after="LoadOptionGroups">
+                <option value="0">Kein Artikel – Gruppen verwalten</option>
+                @foreach (var product in products)
+                {
+                    <option value="@product.Id">@product.Name</option>
+                }
+            </select>
+
+            @if (optionProductId != 0)
+            {
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-md-8">
+                        <label class="form-label">Bestehende Gruppe zuweisen</label>
+                        <select class="form-select" @bind="selectedGroupId">
+                            <option value="0">Gruppe auswählen</option>
+                            @foreach (var group in allOptionGroups.Where(group =>
+                                group.ProductId != optionProductId &&
+                                optionGroups.All(assigned => assigned.Id != group.Id)))
+                            {
+                                <option value="@group.Id">@group.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <button class="btn btn-outline-primary" @onclick="AssignGroup">Gruppe zuweisen</button>
+                    </div>
+                </div>
+
+            }
+
+            <div class="row g-2 align-items-end mb-3">
+                <div class="col-md-5">
+                    <label class="form-label">Neue Optionsgruppe</label>
+                    <input class="form-control" maxlength="50" @bind="optionGroupName" placeholder="z. B. Beilage" />
+                </div>
+                <div class="col-md-5">
+                    <div class="form-check">
+                        <input id="requiredOption" class="form-check-input" type="checkbox" @bind="optionGroupRequired" />
+                        <label class="form-check-label" for="requiredOption">Auswahl erforderlich</label>
+                    </div>
+                    <div class="form-check">
+                        <input id="multipleSelection" class="form-check-input" type="checkbox" @bind="optionGroupMultipleSelection" />
+                        <label class="form-check-label" for="multipleSelection">Mehrfachauswahl erlauben</label>
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <button class="btn btn-outline-primary" @onclick="AddOptionGroup">Gruppe anlegen</button>
+                </div>
+            </div>
+
+            @foreach (var group in optionGroups)
+            {
+                <div class="border rounded p-3 mb-2">
+                    <strong>@group.Name</strong>
+                    @if (group.Required)
+                    {
+                        <span class="badge text-bg-secondary ms-2">Pflicht</span>
+                    }
+                    @if (optionProductId != 0)
+                    {
+                        <button class="btn btn-sm btn-outline-warning ms-2" @onclick="() => RemoveGroupAssignment(group.Id)">
+                            Zuordnung entfernen
+                        </button>
+                    }
+                    @if (optionProductId == 0)
+                    {
+                        <span class="badge text-bg-light ms-2">Noch keinem Artikel zugeordnet</span>
+                    }
+                    <div class="mt-2">
+                        <span class="badge text-bg-light">@(group.MultipleSelection ? "Mehrfachauswahl" : "Einzelauswahl")</span>
+                        <button class="btn btn-sm btn-outline-secondary ms-2" @onclick="() => ToggleMultipleSelection(group)">
+                            @(group.MultipleSelection ? "Auf Einzelauswahl umstellen" : "Mehrfachauswahl erlauben")
+                        </button>
+                        <button class="btn btn-sm btn-outline-secondary ms-2" @onclick="() => ToggleRequired(group)">
+                            @(group.Required ? "Für diesen Artikel optional machen" : "Für diesen Artikel erforderlich machen")
+                        </button>
+                        @if (confirmDeleteGroupId == group.Id)
+                        {
+                            <button class="btn btn-sm btn-danger ms-2" @onclick="() => DeleteOptionGroup(group.Id)">
+                                Gruppe wirklich löschen
+                            </button>
+                            <button class="btn btn-sm btn-secondary ms-2" @onclick="() => confirmDeleteGroupId = null">
+                                Abbrechen
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => confirmDeleteGroupId = group.Id">
+                                Gruppe löschen
+                            </button>
+                        }
+                    </div>
+                    <div class="row g-2 mt-1">
+                        <div class="col-md-5">
+                            <input class="form-control" maxlength="50" @bind="newOptionName" placeholder="Option, z. B. Pommes" />
+                        </div>
+                        <div class="col-md-3">
+                            <input class="form-control" type="number" step="0.01" @bind="newOptionPrice" placeholder="Aufpreis"
+                                   autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                                   data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+                        </div>
+                        <div class="col-md-3">
+                            <button class="btn btn-outline-secondary" @onclick="() => AddOption(group.Id)">Option hinzufügen</button>
+                        </div>
+                    </div>
+                    <ul class="mb-0 mt-2">
+                        @foreach (var option in group.Options)
+                        {
+                            <li class="d-flex justify-content-between align-items-center">
+                                <span>@option.Name @if (option.PriceAdjustment != 0) { <span>(@option.PriceAdjustment.ToString("C"))</span> }</span>
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteOption(option.Id)">Löschen</button>
+                            </li>
+                        }
+                    </ul>
+                </div>
+            }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+</AdminGate>
+
+@code {
+    private List<Product>? products;
+    private Product editingProduct = NewProduct();
+    private string? message;
+
+    private Task HandleFormKeyDown(KeyboardEventArgs args) =>
+        args.Key == "Enter" ? SaveProduct() : Task.CompletedTask;
+    private int optionProductId;
+    private string optionGroupName = string.Empty;
+    private bool optionGroupRequired;
+    private bool optionGroupMultipleSelection;
+    private string newOptionName = string.Empty;
+    private decimal newOptionPrice;
+    private List<ProductOptionGroup> optionGroups = [];
+    private List<ProductOptionGroup> allOptionGroups = [];
+    private int selectedGroupId;
+    private int? confirmDeleteGroupId;
+    private int? confirmDeleteProductId;
+    private int? draggedProductId;
+    private readonly HashSet<int> selectedProductIds = [];
+    private string bulkColor = "#e67e22";
+    private int bulkGroupId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadProducts();
+        await LoadOptionGroups();
+    }
+
+    private async Task LoadOptionGroups()
+    {
+        allOptionGroups = await ProductService.GetAllOptionGroupsAsync();
+        optionGroups = optionProductId == 0
+            ? allOptionGroups
+            : await ProductService.GetOptionGroupsAsync(optionProductId);
+        selectedGroupId = 0;
+    }
+
+    private async Task AssignGroup()
+    {
+        if (optionProductId == 0 || selectedGroupId == 0)
+        {
+            return;
+        }
+
+        await ProductService.AssignOptionGroupAsync(optionProductId, selectedGroupId);
+        await LoadOptionGroups();
+    }
+
+    private async Task DropProduct(Product target)
+    {
+        if (draggedProductId is null || draggedProductId == target.Id || products is null)
+        {
+            return;
+        }
+
+        var orderedProducts = products
+            .Where(product => product.Category == target.Category)
+            .ToList();
+        var dragged = orderedProducts.FirstOrDefault(product => product.Id == draggedProductId);
+        if (dragged is null)
+        {
+            return;
+        }
+
+        orderedProducts.Remove(dragged);
+        var targetIndex = orderedProducts.FindIndex(product => product.Id == target.Id);
+        orderedProducts.Insert(Math.Max(0, targetIndex), dragged);
+        await ProductService.ReorderAsync(target.Category, orderedProducts.Select(product => product.Id).ToList());
+        draggedProductId = null;
+        await LoadProducts();
+    }
+
+    private async Task RemoveGroupAssignment(int groupId)
+    {
+        await ProductService.RemoveOptionGroupAssignmentAsync(optionProductId, groupId);
+        await LoadOptionGroups();
+    }
+
+    private async Task AddOptionGroup()
+    {
+        if (string.IsNullOrWhiteSpace(optionGroupName))
+        {
+            return;
+        }
+
+        await ProductService.AddOptionGroupAsync(optionProductId, optionGroupName, optionGroupRequired, optionGroupMultipleSelection);
+        optionGroupName = string.Empty;
+        optionGroupRequired = false;
+        optionGroupMultipleSelection = false;
+        await LoadOptionGroups();
+    }
+
+    private async Task ToggleMultipleSelection(ProductOptionGroup group)
+    {
+        await ProductService.SetOptionGroupMultipleSelectionAsync(group.Id, !group.MultipleSelection);
+        await LoadOptionGroups();
+    }
+
+    private async Task ToggleRequired(ProductOptionGroup group)
+    {
+        await ProductService.SetOptionGroupRequiredAsync(optionProductId, group.Id, !group.Required);
+        await LoadOptionGroups();
+    }
+
+    private async Task DeleteOptionGroup(int groupId)
+    {
+        await ProductService.DeleteOptionGroupAsync(groupId);
+        confirmDeleteGroupId = null;
+        await LoadOptionGroups();
+    }
+
+    private async Task DeleteOption(int optionId)
+    {
+        await ProductService.DeleteOptionAsync(optionId);
+        await LoadOptionGroups();
+    }
+
+    private async Task AddOption(int groupId)
+    {
+        if (string.IsNullOrWhiteSpace(newOptionName))
+        {
+            return;
+        }
+
+        await ProductService.AddOptionAsync(groupId, newOptionName, newOptionPrice);
+        newOptionName = string.Empty;
+        newOptionPrice = 0;
+        await LoadOptionGroups();
+    }
+
+    private async Task DeleteProduct(Product product)
+    {
+        await ProductService.DeleteAsync(product.Id);
+        confirmDeleteProductId = null;
+        if (editingProduct.Id == product.Id)
+        {
+            editingProduct = NewProduct();
+        }
+
+        if (optionProductId == product.Id)
+        {
+            optionProductId = 0;
+        }
+
+        message = $"Artikel „{product.Name}“ wurde gelöscht.";
+        await LoadProducts();
+        await LoadOptionGroups();
+    }
+
+    private async Task SaveProduct()
+    {
+        if (string.IsNullOrWhiteSpace(editingProduct.Name))
+        {
+            message = "Bitte einen Artikelnamen eingeben.";
+            return;
+        }
+
+        await ProductService.SaveAsync(editingProduct);
+        message = $"Artikel „{editingProduct.Name.Trim()}“ gespeichert.";
+        editingProduct = NewProduct();
+        await LoadProducts();
+    }
+
+    private void EditProduct(Product product)
+    {
+        editingProduct = new Product
+        {
+            Id = product.Id,
+            Name = product.Name,
+            Price = product.Price,
+            Category = product.Category,
+            ButtonColor = product.ButtonColor,
+            SortOrder = product.SortOrder,
+            StockQuantity = product.StockQuantity,
+            BaseProductId = product.BaseProductId,
+            IsActive = product.IsActive,
+            IsBaseProduct = product.IsBaseProduct
+        };
+        message = null;
+    }
+
+    private void ResetForm()
+    {
+        editingProduct = NewProduct();
+        message = null;
+    }
+
+    private async Task LoadProducts()
+    {
+        products = await ProductService.GetProductsAsync();
+    }
+
+    private static Product NewProduct() => new() { Category = ProductCategory.Speise };
+
+    private static string GetCategoryText(ProductCategory category) => category switch
+    {
+        ProductCategory.Speise => "Speise",
+        ProductCategory.Getraenk => "Getränk",
+        ProductCategory.Kaffee => "Kaffee",
+        ProductCategory.Kuchen => "Kuchen",
+        _ => category.ToString()
+    };
+
+    private static string GetProductColor(Product product) =>
+        string.IsNullOrWhiteSpace(product.ButtonColor)
+            ? product.Category switch
+            {
+                ProductCategory.Speise => "#e67e22",
+                ProductCategory.Getraenk => "#20c9c3",
+                ProductCategory.Kaffee => "#6f4e37",
+                ProductCategory.Kuchen => "#c2185b",
+                _ => "#20c9c3"
+            }
+            : product.ButtonColor;
+
+    private void ToggleProductSelection(int productId, ChangeEventArgs e)
+    {
+        if (e.Value is true)
+        {
+            selectedProductIds.Add(productId);
+        }
+        else
+        {
+            selectedProductIds.Remove(productId);
+        }
+    }
+
+    private async Task ApplyBulkColor()
+    {
+        await ProductService.SetButtonColorAsync(selectedProductIds.ToList(), bulkColor);
+        message = $"Farbe wurde {selectedProductIds.Count} Artikeln zugewiesen.";
+        selectedProductIds.Clear();
+        await LoadProducts();
+    }
+
+    private async Task AssignBulkGroup()
+    {
+        foreach (var productId in selectedProductIds)
+        {
+            await ProductService.AssignOptionGroupAsync(productId, bulkGroupId);
+        }
+
+        var groupName = allOptionGroups.FirstOrDefault(group => group.Id == bulkGroupId)?.Name ?? "Gruppe";
+        message = $"„{groupName}“ wurde {selectedProductIds.Count} Artikeln zugewiesen.";
+    }
+
+    private async Task RemoveBulkGroup()
+    {
+        foreach (var productId in selectedProductIds)
+        {
+            await ProductService.RemoveOptionGroupAssignmentAsync(productId, bulkGroupId);
+        }
+
+        var groupName = allOptionGroups.FirstOrDefault(group => group.Id == bulkGroupId)?.Name ?? "Gruppe";
+        message = $"„{groupName}“ wurde {selectedProductIds.Count} Artikeln entfernt.";
+    }
+
+    private async Task SetBulkActive(bool isActive)
+    {
+        await ProductService.SetActiveAsync(selectedProductIds.ToList(), isActive);
+        message = $"{selectedProductIds.Count} Artikel {(isActive ? "aktiviert" : "deaktiviert")}.";
+        selectedProductIds.Clear();
+        await LoadProducts();
+    }
+
+    private void CopyColor(Product product)
+    {
+        editingProduct.ButtonColor = GetProductColor(product);
+        message = $"Farbe von „{product.Name}“ übernommen. Bitte den Zielartikel speichern.";
+    }
+}

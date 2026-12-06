@@ -1,0 +1,350 @@
+@using Microsoft.JSInterop
+@inject AdminPinService AdminPinService
+@inject AdminAccessService AdminAccess
+@inject UserService UserService
+@inject UserAccessService UserAccess
+@inject JournalService Journal
+@inject AppSettingsService AppSettings
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+@if (!started)
+{
+    <div class="splash-screen">
+        <div class="splash-card">
+            <div class="splash-logo">🐾</div>
+            <h1>LynxServe</h1>
+            <p>Bestell- und Kassenverwaltung</p>
+
+            @if (!initialized)
+            {
+                <p>Anwendung wird vorbereitet ...</p>
+            }
+            else if (!pinConfigured)
+            {
+                <div class="text-start mt-4">
+                    <h2 class="h5">Admin-PIN festlegen</h2>
+                    <p class="small">Die PIN wird zentral gespeichert und gilt für alle Geräte dieser LynxServe-Instanz.</p>
+                    <input class="form-control mb-2" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+                           autocorrect="off" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                           placeholder="Neue PIN (4–8 Ziffern)" @bind="newPin" />
+                    <input class="form-control mb-2" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+                           autocorrect="off" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                           placeholder="PIN wiederholen" @bind="confirmPin" />
+                    @if (!string.IsNullOrEmpty(errorMessage))
+                    {
+                        <div class="alert alert-danger py-2">@errorMessage</div>
+                    }
+                    <button class="btn btn-primary w-100" @onclick="ConfigurePin">PIN speichern</button>
+                </div>
+            }
+            else if (showAdminLogin)
+            {
+                <div class="text-start mt-4">
+                    <h2 class="h5">Als Admin starten</h2>
+                    <input class="form-control mb-2" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+                           autocorrect="off" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                           placeholder="Admin-PIN" @bind="adminPin" @bind:event="oninput"
+                           @ref="adminPinInput" @onkeydown="HandleAdminKeyDown" />
+                    <div class="form-check mb-2">
+                        <input id="rememberAdminPage" class="form-check-input" type="checkbox"
+                               @bind="rememberLastPage" @bind:after="SaveRememberPreferenceAsync" />
+                        <label class="form-check-label text-white" for="rememberAdminPage">Letzte Admin-Seite merken</label>
+                    </div>
+                    @if (!string.IsNullOrEmpty(errorMessage))
+                    {
+                        <div class="alert alert-danger py-2">@errorMessage</div>
+                    }
+                    <button class="btn btn-primary w-100 mb-2" @onclick="StartAsAdmin">Admin starten</button>
+                    <button class="btn btn-link w-100 text-white" @onclick="ShowRoleSelection">Zurück</button>
+                </div>
+            }
+            else if (showUserPicker)
+            {
+                <div class="mt-4">
+                    <h2 class="h5">Wer ist am Gerät?</h2>
+                    <div class="d-flex flex-column gap-2 mt-3">
+                        @foreach (var user in users)
+                        {
+                            <button class="btn btn-outline-light btn-lg role-selection-button text-start"
+                                    style="border-left: 5px solid @user.BackgroundColor"
+                                    @onclick="() => SelectUser(user)">
+                                @user.Name
+                            </button>
+                        }
+                    </div>
+                    <button class="btn btn-link w-100 text-white mt-3" @onclick="CancelUserSelection">Zurück</button>
+                </div>
+            }
+            else if (showCashBalance)
+            {
+                <div class="text-start mt-4">
+                    <h2 class="h5">Wechselgeld</h2>
+                    <p class="small">Wie viel Wechselgeld hast du dabei? @(suggestedCash.HasValue && suggestedCash > 0 ? $"(Vorschlag: {suggestedCash.Value:C})" : "")</p>
+                    <input class="form-control mb-2" type="number" inputmode="decimal" step="0.01" min="0"
+                           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                           placeholder="@(suggestedCash?.ToString("0.00") ?? "Betrag")" @bind="cashBalance" @bind:event="oninput" />
+                    <button class="btn btn-primary w-100" @onclick="ConfirmCashBalance">Weiter</button>
+                    <button class="btn btn-link w-100 text-white mt-2" @onclick="() => { showCashBalance = false; cashBalance = null; suggestedCash = null; }">Zurück</button>
+                </div>
+            }
+            else if (selectedUser is not null)
+            {
+                <div class="text-start mt-4">
+                    <h2 class="h5">Hallo @selectedUser.Name</h2>
+                    <p class="small">Bitte PIN eingeben.</p>
+                    <input class="form-control mb-2" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+                           autocorrect="off" autocapitalize="off" spellcheck="false"
+                           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                           placeholder="PIN" @bind="userPin" @bind:event="oninput"
+                           @ref="userPinInput" @onkeydown="HandleUserKeyDown" />
+                    @if (!string.IsNullOrEmpty(errorMessage))
+                    {
+                        <div class="alert alert-danger py-2">@errorMessage</div>
+                    }
+                    <button class="btn btn-primary w-100 mb-2" @onclick="AuthenticateUser">Anmelden</button>
+                    <button class="btn btn-link w-100 text-white" @onclick="CancelUserSelection">Zurück</button>
+                </div>
+            }
+            else
+            {
+                <div class="d-grid gap-2 mt-4">
+                    <button class="btn btn-primary btn-lg role-selection-button" @onclick="ShowAdminLogin">Admin</button>
+                    <button class="btn btn-outline-light btn-lg role-selection-button" @onclick="StartAsService">
+                        Bedienung
+                    </button>
+                    <button class="btn btn-outline-light btn-lg role-selection-button" @onclick="StartAsCounter">Theke</button>
+                    <button class="btn btn-outline-light btn-lg role-selection-button" @onclick="StartAsKitchen">Küche</button>
+                </div>
+            }
+            <p></p>
+            <p></p>
+            <p>©2026 Feline Systems Ltd.</p>
+            <p class="text-muted">Version 1.0</p>
+        </div>
+    </div>
+}
+
+@code {
+    private bool started;
+    private bool initialized;
+    private bool pinConfigured;
+    private bool showAdminLogin;
+    private string? newPin;
+    private string? confirmPin;
+    private string? adminPin;
+    private string? userPin;
+    private string? errorMessage;
+    private List<AppUser> users = [];
+    private AppUser? selectedUser;
+    private bool showUserPicker;
+    private bool showCashBalance;
+    private decimal? cashBalance;
+    private decimal? suggestedCash;
+    private ElementReference adminPinInput;
+    private ElementReference userPinInput;
+    private bool focusAdminPin;
+    private bool focusUserPin;
+    private bool rememberLastPage;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            pinConfigured = await AdminPinService.IsConfiguredAsync();
+        users = await UserService.GetUsersAsync();
+        await AdminAccess.LoadAsync();
+        await UserAccess.LoadAsync();
+        var companyColor = await AppSettings.GetCompanyColorAsync();
+        await JS.InvokeVoidAsync("lynxServe.setCompanyColor", companyColor ?? "#0d6efd");
+        rememberLastPage = await JS.InvokeAsync<string?>("lynxServe.getLocalValue", "lynxServe.rememberAdminPage") == "true";
+        var storedMode = await JS.InvokeAsync<string?>("lynxServe.getSessionValue", "lynxServe.mode");
+        started = !string.IsNullOrEmpty(storedMode) &&
+                  (!string.Equals(storedMode, "admin", StringComparison.Ordinal) || AdminAccess.IsAuthenticated);
+            initialized = true;
+            StateHasChanged();
+        }
+
+        if (focusAdminPin)
+        {
+            focusAdminPin = false;
+            await adminPinInput.FocusAsync();
+        }
+        else if (focusUserPin)
+        {
+            focusUserPin = false;
+            await userPinInput.FocusAsync();
+        }
+    }
+
+    private async Task ConfigurePin()
+    {
+        errorMessage = null;
+        if (string.IsNullOrWhiteSpace(newPin) || newPin.Length is < 4 or > 8 || newPin.Any(character => !char.IsDigit(character)))
+        {
+            errorMessage = "Die PIN muss aus 4 bis 8 Ziffern bestehen.";
+            return;
+        }
+
+        if (newPin != confirmPin)
+        {
+            errorMessage = "Die PIN-Eingaben stimmen nicht überein.";
+            return;
+        }
+
+        if (!await AdminPinService.TrySetInitialPinAsync(newPin))
+        {
+            errorMessage = "Die Admin-PIN wurde bereits auf einem anderen Gerät festgelegt.";
+            pinConfigured = true;
+            return;
+        }
+
+        pinConfigured = true;
+        newPin = null;
+        confirmPin = null;
+    }
+
+    private void ShowAdminLogin()
+    {
+        showAdminLogin = true;
+        errorMessage = null;
+        focusAdminPin = true;
+    }
+
+    private void ShowRoleSelection()
+    {
+        showAdminLogin = false;
+        errorMessage = null;
+    }
+
+    private void SelectUser(AppUser user)
+    {
+        selectedUser = user;
+        userPin = null;
+        errorMessage = null;
+        showUserPicker = false;
+        focusUserPin = true;
+    }
+
+    private void CancelUserSelection()
+    {
+        selectedUser = null;
+        userPin = null;
+        errorMessage = null;
+        showUserPicker = false;
+    }
+
+    private Task StartAsService()
+    {
+        if (users.Count == 0)
+        {
+            return StartApplication("service");
+        }
+
+        showUserPicker = true;
+        errorMessage = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task AuthenticateUser()
+    {
+        errorMessage = null;
+        if (selectedUser is null)
+        {
+            return;
+        }
+
+        if (!await UserAccess.AuthenticateAsync(selectedUser.Id, userPin ?? string.Empty))
+        {
+            errorMessage = "Die PIN ist nicht korrekt.";
+            userPin = null;
+            return;
+        }
+
+        showCashBalance = true;
+        cashBalance = null;
+        suggestedCash = await Journal.GetLastCashBalanceAsync(selectedUser.Id, CashBalanceType.End) ?? 0;
+    }
+
+    private async Task ConfirmCashBalance()
+    {
+        if (selectedUser is null || cashBalance is null or <= 0)
+        {
+            return;
+        }
+
+        await UserAccess.RecordCashBalanceAsync(selectedUser.Id, CashBalanceType.Start, cashBalance.Value);
+        showCashBalance = false;
+        await StartApplication("service");
+    }
+
+    private Task HandleUserKeyDown(KeyboardEventArgs args) =>
+        args.Key == "Enter" ? AuthenticateUser() : Task.CompletedTask;
+
+    private async Task StartAsAdmin()
+    {
+        errorMessage = null;
+        if (!await AdminAccess.AuthenticateAsync(adminPin ?? string.Empty))
+        {
+            errorMessage = "Die Admin-PIN ist nicht korrekt.";
+            adminPin = null;
+            return;
+        }
+
+        await StartApplication("admin");
+    }
+
+    private Task HandleAdminKeyDown(KeyboardEventArgs args)
+    {
+        return args.Key == "Enter" ? StartAsAdmin() : Task.CompletedTask;
+    }
+
+    private Task StartAsCounter() => StartApplication("counter");
+    private Task StartAsKitchen() => StartApplication("kitchen");
+
+    private async Task StartApplication(string mode)
+    {
+        await JS.InvokeVoidAsync("lynxServe.setSessionValue", "lynxServe.mode", mode);
+
+        try
+        {
+            await JS.InvokeVoidAsync("lynxServe.enterFullscreen");
+        }
+        catch (JSException)
+        {
+        }
+
+        started = true;
+        StateHasChanged();
+
+        var target = mode switch
+        {
+            "counter" or "kitchen" => "/orders",
+            "admin" => await GetAdminTargetAsync(),
+            _ => $"/?mode={mode}"
+        };
+
+        Nav.NavigateTo(target, replace: true);
+    }
+
+    private async Task<string> GetAdminTargetAsync()
+    {
+        if (!rememberLastPage)
+        {
+            return "/statistics";
+        }
+
+        var last = await JS.InvokeAsync<string?>("lynxServe.getLocalValue", "lynxServe.lastAdminPage");
+        return AdminPages.IsAdminPage(last) ? last! : "/statistics";
+    }
+
+    private async Task SaveRememberPreferenceAsync()
+    {
+        await JS.InvokeVoidAsync("lynxServe.setLocalValue", "lynxServe.rememberAdminPage",
+            rememberLastPage ? "true" : "false");
+    }
+}

@@ -1,0 +1,235 @@
+@page "/orders"
+@inject OrderService OrderService
+@inject IJSRuntime JS
+@inject PrinterService PrinterService
+@inject TableStatusNotifier StatusNotifier
+@implements IDisposable
+
+<h1>Bestellungen@(modeLabel is not null ? $" – {modeLabel}" : string.Empty)</h1>
+
+<button class="btn btn-outline-secondary mb-3" @onclick="ToggleHistory">
+    @(showHistory ? "Aktive Bestellungen anzeigen" : "Historie anzeigen")
+</button>
+
+@if (showHistory)
+{
+    <div class="row g-2 align-items-end mb-3">
+        <div class="col-sm-3">
+            <label class="form-label" for="historyFrom">Von</label>
+            <input id="historyFrom" class="form-control" type="date" @bind="historyFrom" @bind:after="LoadOrders" />
+        </div>
+        <div class="col-sm-3">
+            <label class="form-label" for="historyTo">Bis</label>
+            <input id="historyTo" class="form-control" type="date" @bind="historyTo" @bind:after="LoadOrders" />
+        </div>
+        <div class="col-sm-3">
+            <button class="btn btn-outline-primary" @onclick="SetToday">Heute</button>
+        </div>
+    </div>
+}
+
+@if (!roleLoaded || orders is null)
+{
+    <p>Bestellungen werden geladen ...</p>
+}
+else if (orders.Count == 0)
+{
+    <p class="alert alert-info">Aktuell liegen keine Bestellungen vor.</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Zeit</th>
+                    <th>Tisch</th>
+                    <th>Bereich</th>
+                    <th>Artikel</th>
+                    <th>Status</th>
+                    <th>Aktion</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var order in orders)
+                {
+                    <tr>
+                        <td>@((order.CancelledAt ?? order.CreatedAt).ToString("HH:mm"))</td>
+                        <td>@(order.TableNumber == 0 ? "Theke" : order.TableNumber.ToString())</td>
+                        <td>@GetCategoryText(order.Category)</td>
+                        <td>
+                            @order.Quantity x @order.ProductName
+                            @if (!string.IsNullOrWhiteSpace(order.OptionsText))
+                            {
+                                <small class="d-block text-muted">@order.OptionsText</small>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(order.Note))
+                            {
+                                <small class="d-block text-muted">Wunsch: @order.Note</small>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(order.CreatedByName))
+                            {
+                                <small class="d-block text-muted">von @order.CreatedByName</small>
+                            }
+                        </td>
+                        <td>
+                            @if (order.Status == OrderStatus.Erledigt)
+                            {
+                                <span class="text-success fw-semibold">✓ Erledigt</span>
+                            }
+                            else
+                            {
+                                <span class="@(order.Status == OrderStatus.Storniert ? "text-decoration-line-through text-muted" : "")">
+                                    @GetStatusText(order.Status)
+                                </span>
+                            }
+                            @if (order.Status == OrderStatus.Storniert)
+                            {
+                                @if (!string.IsNullOrWhiteSpace(order.CancellationReason))
+                                {
+                                    <small class="d-block text-muted">Grund: @order.CancellationReason</small>
+                                }
+                                <small class="d-block text-muted">Wird nach 30 Minuten ausgeblendet</small>
+                            }
+                        </td>
+                        <td>
+                            @if (order.Status == OrderStatus.Offen)
+                            {
+                                <button class="btn btn-sm btn-warning" @onclick="() => ChangeStatus(order.Id, OrderStatus.InBearbeitung)">
+                                    In Bearbeitung
+                                </button>
+                            }
+                            else if (order.Status == OrderStatus.InBearbeitung)
+                            {
+                                <button class="btn btn-sm btn-success" @onclick="() => ChangeStatus(order.Id, OrderStatus.Erledigt)">
+                                    Erledigt
+                                </button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<Order>? orders;
+    private bool showHistory;
+    private DateTime historyFrom = DateTime.Today;
+    private DateTime historyTo = DateTime.Today;
+    private IReadOnlyCollection<ProductCategory>? categoryFilter;
+    private string? modeLabel;
+    private bool roleLoaded;
+    private Timer? refreshTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        StatusNotifier.Changed += OnOrdersChanged;
+        refreshTimer = new Timer(_ => _ = InvokeAsync(RefreshActiveOrders), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+        var mode = await JS.InvokeAsync<string?>("lynxServe.getSessionValue", "lynxServe.mode");
+        var role = mode switch
+        {
+            "counter" => (Categories: (IReadOnlyCollection<ProductCategory>?)[ProductCategory.Getraenk, ProductCategory.Kaffee, ProductCategory.Kuchen], Label: "Theke"),
+            "kitchen" => (Categories: (IReadOnlyCollection<ProductCategory>?)[ProductCategory.Speise], Label: "Küche"),
+            _ => (Categories: (IReadOnlyCollection<ProductCategory>?)null, Label: (string?)null)
+        };
+        categoryFilter = role.Categories;
+        modeLabel = role.Label;
+        await LoadOrders();
+        roleLoaded = true;
+        StateHasChanged();
+    }
+
+    private void OnOrdersChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (roleLoaded && !showHistory)
+            {
+                var previousOpenCount = orders?.Count(order => order.Status == OrderStatus.Offen) ?? 0;
+                await LoadOrders();
+                var currentOpenCount = orders?.Count(order => order.Status == OrderStatus.Offen) ?? 0;
+                if (currentOpenCount > previousOpenCount)
+                {
+                    await JS.InvokeVoidAsync("lynxServe.notifyNewOrder");
+                }
+                StateHasChanged();
+            }
+        });
+    }
+
+    private async Task ChangeStatus(int orderId, OrderStatus status)
+    {
+        await OrderService.SetStatusAsync(orderId, status);
+
+        // Wenn auf "Erledigt" gesetzt wird, drucke den Bereit-Bon und benachrichtige den Kellner
+        if (status == OrderStatus.Erledigt)
+        {
+            var order = orders?.FirstOrDefault(o => o.Id == orderId);
+            if (order is not null)
+            {
+                await PrinterService.PrintReadySlipAsync(order);
+                if (order.CreatedByUserId.HasValue)
+                {
+                    StatusNotifier.NotifyOrderReady(order.CreatedByUserId.Value, orderId);
+                }
+            }
+        }
+
+        await LoadOrders();
+    }
+
+    private async Task LoadOrders()
+    {
+        orders = await OrderService.GetOrdersAsync(showHistory, historyFrom, historyTo, categoryFilter);
+    }
+
+    private async Task RefreshActiveOrders()
+    {
+        if (roleLoaded && !showHistory)
+        {
+            await LoadOrders();
+            StateHasChanged();
+        }
+    }
+
+    private async Task ToggleHistory()
+    {
+        showHistory = !showHistory;
+        await LoadOrders();
+    }
+
+    private async Task SetToday()
+    {
+        historyFrom = DateTime.Today;
+        historyTo = DateTime.Today;
+        await LoadOrders();
+    }
+
+    private static string GetStatusText(OrderStatus status) => status switch
+    {
+        OrderStatus.Offen => "Offen",
+        OrderStatus.InBearbeitung => "In Bearbeitung",
+        OrderStatus.Erledigt => "Erledigt",
+        OrderStatus.Storniert => "Storniert",
+        _ => status.ToString()
+    };
+
+    private static string GetCategoryText(ProductCategory category) => category switch
+    {
+        ProductCategory.Speise => "Küche",
+        _ => "Theke"
+    };
+
+    public void Dispose()
+    {
+        StatusNotifier.Changed -= OnOrdersChanged;
+        refreshTimer?.Dispose();
+    }
+}

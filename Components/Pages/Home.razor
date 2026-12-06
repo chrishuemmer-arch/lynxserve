@@ -1,0 +1,231 @@
+﻿@page "/"
+@inject NavigationManager Nav
+@inject OrderService Orders
+@inject TableStatusNotifier StatusNotifier
+@inject AppSettingsService AppSettings
+@inject AdminAccessService AdminAccess
+@inject UserAccessService UserAccess
+@inject IJSRuntime JS
+@implements IDisposable
+
+@if (isAdmin)
+{
+    <div class="layout-toolbar">
+        <span class="text-muted small me-2">Spalten:</span>
+        <button class="btn btn-sm @(columns == 2 ? "btn-primary" : "btn-outline-secondary")" @onclick="() => SetColumns(2)">2</button>
+        <button class="btn btn-sm @(columns == 3 ? "btn-primary" : "btn-outline-secondary")" @onclick="() => SetColumns(3)">3</button>
+        <span class="text-muted small me-2 ms-2">Tische:</span>
+        <button class="btn btn-sm btn-outline-success" @onclick="AddTable">+</button>
+        @if (tableCount > 1)
+        {
+            <button class="btn btn-sm btn-outline-danger" @onclick="RemoveTable">-</button>
+        }
+    </div>
+}
+
+@if (showCounterButton)
+{
+    var counterStyle = GetOwnerStyle(counterState);
+    <button class="btn @GetStateClass(counterState) w-100 btn-lg table-button mb-3 position-relative" style="@counterStyle"
+            @onclick="GoToCounter">
+        @if (counterState.Status != TableStatus.Frei)
+        {
+            <span class="status-badge @GetStatusBadgeClass(counterState.Status)"></span>
+        }
+        🧾 Theke
+        @if (counterState.Status != TableStatus.Frei)
+        {
+            <small class="d-block">@counterState.Remaining.ToString("C") offen</small>
+        }
+    </button>
+}
+
+<div class="row g-3 @(columns == 2 ? "table-grid-2" : "table-grid-3")">
+    @for (var i = 1; i <= tableCount; i++)
+    {
+        var tableId = i;
+        var state = GetTableState(tableId);
+        var ownerStyle = GetOwnerStyle(state);
+        <div class="col">
+            <button class="btn @GetStateClass(state) w-100 btn-lg table-button position-relative" style="@ownerStyle"
+                    @onclick="() => OpenTable(tableId)">
+                @if (state.Status != TableStatus.Frei)
+                {
+                    <span class="status-badge @GetStatusBadgeClass(state.Status)"></span>
+                }
+                Tisch @tableId
+                @if (state.Status != TableStatus.Frei)
+                {
+                    <small class="d-block">@state.Remaining.ToString("C") offen</small>
+                }
+            </button>
+        </div>
+    }
+</div>
+
+@if (tableStates.Any(s => s.Status != TableStatus.Frei) || counterState.Status != TableStatus.Frei)
+{
+    <div class="table-legend mt-3">
+        <span class="legend-item"><span class="status-badge bg-warning"></span> Offen</span>
+        <span class="legend-item"><span class="status-badge bg-danger"></span> Zahlung angefordert</span>
+        <span class="legend-item"><span class="status-badge bg-success"></span> Erledigt (bereit zum Bezahlen)</span>
+    </div>
+}
+@code {
+    private List<TableState> tableStates = [];
+    private TableState counterState = new() { TableNumber = 0, Status = TableStatus.Frei };
+    private int tableCount = 5;
+    private int columns = 2;
+    private bool isAdmin;
+    private bool showCounterButton;
+    private bool showOwnerColor;
+
+    protected override async Task OnInitializedAsync()
+    {
+        StatusNotifier.Changed += OnStatusChanged;
+        await LoadSettingsAsync();
+        tableStates = await Orders.GetTableStatesAsync(tableCount);
+        counterState = await Orders.GetTableStateAsync(0);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        await AdminAccess.LoadAsync();
+        isAdmin = AdminAccess.IsAuthenticated;
+        StateHasChanged();
+    }
+
+    private async Task LoadSettingsAsync()
+    {
+        tableCount = await AppSettings.GetTableCountAsync();
+        columns = await AppSettings.GetTableColumnsAsync();
+        showCounterButton = await AppSettings.GetShowCounterButtonAsync();
+        showOwnerColor = await AppSettings.GetShowTableOwnerColorAsync();
+    }
+
+    private async Task SaveSettingsAsync()
+    {
+        await AppSettings.SetTableCountAsync(tableCount);
+        await AppSettings.SetTableColumnsAsync(columns);
+    }
+
+    private async Task SetColumns(int value)
+    {
+        columns = value;
+        await SaveSettingsAsync();
+    }
+
+    private async Task AddTable()
+    {
+        tableCount++;
+        await SaveSettingsAsync();
+    }
+
+    private async Task RemoveTable()
+    {
+        if (tableCount > 1)
+        {
+            tableCount--;
+            await SaveSettingsAsync();
+        }
+    }
+
+    private async void OnStatusChanged()
+    {
+        await InvokeAsync(async () =>
+        {
+            // Prüfe, ob dieser Benutzer der Ziel-User für die Fertig-Benachrichtigung ist
+            if (StatusNotifier.LastReadyOrderUserId.HasValue &&
+                UserAccess.Current?.Id == StatusNotifier.LastReadyOrderUserId.Value)
+            {
+                var soundEnabled = await AppSettings.GetEnableOrderReadySoundAsync();
+                if (soundEnabled)
+                {
+                    await JS.InvokeVoidAsync("lynxServe.notifyOrderReady");
+                }
+                StatusNotifier.ClearReadyNotification();
+            }
+
+            tableStates = await Orders.GetTableStatesAsync(tableCount);
+            counterState = await Orders.GetTableStateAsync(0);
+            StateHasChanged();
+        });
+    }
+
+    private void OpenTable(int tableId)
+    {
+        Nav.NavigateTo($"/table/{tableId}");
+    }
+
+    private void GoToCounter()
+    {
+        Nav.NavigateTo("/table/0");
+    }
+
+    private TableState GetTableState(int tableNumber) =>
+        tableStates.FirstOrDefault(state => state.TableNumber == tableNumber)
+        ?? new TableState { TableNumber = tableNumber, Status = TableStatus.Frei };
+
+    private string GetTableClass(int tableNumber) => GetStateClass(GetTableState(tableNumber));
+
+    private static string GetStateClass(TableState state)
+    {
+        return state.Status switch
+        {
+            TableStatus.Offen => "btn-warning",
+            TableStatus.Zahlung => "btn-danger",
+            TableStatus.Erledigt => state.Remaining > 0 ? "btn-success" : "btn-success",
+            _ => "btn-primary"
+        };
+    }
+
+    private static string GetStatusBadgeClass(TableStatus status)
+    {
+        return status switch
+        {
+            TableStatus.Offen => "bg-warning",
+            TableStatus.Zahlung => "bg-danger",
+            TableStatus.Erledigt => "bg-success",
+            _ => "bg-secondary"
+        };
+    }
+
+    private string? GetOwnerStyle(TableState state)
+    {
+        if (!showOwnerColor || state.Status == TableStatus.Frei ||
+            string.IsNullOrWhiteSpace(state.OwnerColor))
+        {
+            return null;
+        }
+
+        var color = state.OwnerColor.Trim();
+        var textColor = GetContrastColor(color);
+        return $"background:linear-gradient(90deg,{color},color-mix(in srgb,{color} 55%,#ffffff));color:{textColor}";
+    }
+
+    private static string GetContrastColor(string hex)
+    {
+        var value = hex.TrimStart('#');
+        if (value.Length != 6 || !int.TryParse(value, System.Globalization.NumberStyles.HexNumber, null, out var rgb))
+        {
+            return "#ffffff";
+        }
+
+        var red = (rgb >> 16) & 255;
+        var green = (rgb >> 8) & 255;
+        var blue = rgb & 255;
+        var brightness = 0.299 * red + 0.587 * green + 0.114 * blue;
+        return brightness > 160 ? "#212529" : "#ffffff";
+    }
+
+    public void Dispose()
+    {
+        StatusNotifier.Changed -= OnStatusChanged;
+    }
+
+}

@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Exec(ls)",
+      "Exec(fd)",
+      "Exec(Get-ChildItem)",
+      "Exec(Select-String gitignore)"
+    ]
+  }
+}

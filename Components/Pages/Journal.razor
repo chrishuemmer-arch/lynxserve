@@ -1,0 +1,288 @@
+@page "/journal"
+@inject JournalService JournalService
+@inject UserService UserService
+@inject IJSRuntime JS
+
+<AdminGate>
+
+<div class="journal-page">
+<h1>Kassenjournal</h1>
+<p class="text-muted">Einfacher Kassenabschluss für Barzahlungen ohne TSE.</p>
+
+@if (summary is null)
+{
+    <p>Journal wird geladen ...</p>
+}
+else
+{
+    @if (summary.From is not null)
+    {
+        <p class="text-muted">Seit dem letzten Z-Abschluss: @summary.From.Value.ToString("dd.MM.yyyy HH:mm")</p>
+    }
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <div class="text-muted">Aktueller Umsatz</div>
+                    <div class="fs-3">@summary.Total.ToString("C")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <div class="text-muted">Trinkgeld</div>
+                    <div class="fs-3">@summary.TipTotal.ToString("C")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <div class="text-muted">Zahlungen</div>
+                    <div class="fs-3">@summary.PaymentCount</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <div class="text-muted">Stornierungen</div>
+                    <div class="fs-3">@summary.CancellationTotal.ToString("C")</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="d-flex gap-2">
+        <button class="btn btn-outline-primary" @onclick="LoadSummary">X-Bericht aktualisieren</button>
+        @if (!confirmZ)
+        {
+            <button class="btn btn-danger" @onclick="() => confirmZ = true">Z-Abschluss starten</button>
+        }
+        else
+        {
+            <button class="btn btn-danger" @onclick="CreateZReport">Z-Abschluss bestätigen</button>
+            <button class="btn btn-secondary" @onclick="() => confirmZ = false">Abbrechen</button>
+        }
+    </div>
+
+    @if (lastReport is not null)
+    {
+        <div class="alert alert-success mt-4">
+            Z-Abschluss Nr. @lastReport.Number gespeichert:
+            @lastReport.Total.ToString("C")
+            (@lastReport.ClosedAt.ToString("dd.MM.yyyy HH:mm"))
+            <button class="btn btn-outline-success ms-3" @onclick="ExportLastReport">
+                Als CSV speichern
+            </button>
+        </div>
+    }
+
+    <h2 class="h4 mt-4">Einzelne Einträge</h2>
+    @if (entries is null)
+    {
+        <p>Einträge werden geladen ...</p>
+    }
+    else if (entries.Count == 0)
+    {
+        <p class="text-muted">Keine Einträge vorhanden.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-sm table-striped">
+                <thead>
+                    <tr>
+                        <th>Datum</th>
+                        <th>Tisch</th>
+                        <th>Typ</th>
+                        <th class="text-end">Betrag</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var entry in entries)
+                    {
+                        <tr>
+                            <td>@entry.CreatedAt.ToString("dd.MM.yyyy HH:mm")</td>
+                            <td>@(entry.TableNumber == 0 ? "Theke" : $"Tisch {entry.TableNumber}")</td>
+                            <td>@GetTypeLabel(entry.Type)</td>
+                            <td class="text-end">@entry.Amount.ToString("C")</td>
+                            <td class="text-end">
+                                @if (editingEntryId == entry.Id)
+                                {
+                                    <input class="form-control form-control-sm d-inline-block" style="width: 100px;"
+                                           type="number" step="0.01" min="0" @bind="editAmount"
+                                           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                                           data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+                                    <button class="btn btn-sm btn-success ms-1" @onclick="SaveEdit">Speichern</button>
+                                    <button class="btn btn-sm btn-secondary ms-1" @onclick="CancelEdit">Abbrechen</button>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-outline-primary" @onclick="() => StartEdit(entry)">Bearbeiten</button>
+                                    <button class="btn btn-sm btn-outline-danger ms-1" @onclick="() => DeleteEntry(entry.Id)">Löschen</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <h2 class="h4 mt-4">Wechselgeld pro Kellner</h2>
+    @if (cashBalances is null)
+    {
+        <p>Wechselgeld wird geladen ...</p>
+    }
+    else if (cashBalances.Count == 0)
+    {
+        <p class="text-muted">Keine Wechselgeld-Einträge vorhanden.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-sm table-striped">
+                <thead>
+                    <tr>
+                        <th>Datum</th>
+                        <th>Kellner</th>
+                        <th>Typ</th>
+                        <th class="text-end">Betrag</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var balance in cashBalances)
+                    {
+                        var user = users.FirstOrDefault(u => u.Id == balance.UserId);
+                        <tr>
+                            <td>@balance.CreatedAt.ToString("dd.MM.yyyy HH:mm")</td>
+                            <td>@(user?.Name ?? $"Benutzer {balance.UserId}")</td>
+                            <td>@(balance.Type == CashBalanceType.Start ? "Start" : "Ende")</td>
+                            <td class="text-end">@balance.Amount.ToString("C")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+</div>
+
+</AdminGate>
+
+@code {
+    private JournalSummary? summary;
+    private ZReport? lastReport;
+    private bool confirmZ;
+    private List<JournalEntry>? entries;
+    private List<UserCashBalance>? cashBalances;
+    private List<AppUser> users = [];
+    private int? editingEntryId;
+    private decimal editAmount;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadSummary();
+        await LoadEntries();
+        await LoadCashBalances();
+        await LoadUsers();
+    }
+
+    private async Task LoadSummary()
+    {
+        summary = await JournalService.GetCurrentSummaryAsync();
+    }
+
+    private async Task LoadEntries()
+    {
+        entries = await JournalService.GetEntriesAsync();
+    }
+
+    private async Task LoadCashBalances()
+    {
+        cashBalances = await JournalService.GetCashBalancesAsync();
+    }
+
+    private async Task LoadUsers()
+    {
+        users = await UserService.GetUsersAsync();
+    }
+
+    private async Task CreateZReport()
+    {
+        lastReport = await JournalService.CreateZReportAsync();
+        confirmZ = false;
+        await LoadSummary();
+        await LoadEntries();
+        await LoadCashBalances();
+    }
+
+    private async Task ExportLastReport()
+    {
+        if (lastReport is null)
+        {
+            return;
+        }
+
+        var lines = new[]
+        {
+            "LynxServe Z-Bericht",
+            $"Z-Bericht;{lastReport.Number}",
+            $"Abgeschlossen;{lastReport.ClosedAt:dd.MM.yyyy HH:mm}",
+            $"Umsatz;{lastReport.Total.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}",
+            $"Trinkgeld;{lastReport.TipTotal.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}",
+            $"Zahlungen;{lastReport.PaymentCount}",
+            $"Stornierungen;{lastReport.CancellationTotal.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}"
+        };
+
+        var content = "\uFEFF" + string.Join("\r\n", lines);
+        await JS.InvokeVoidAsync(
+            "lynxServe.downloadTextFile",
+            $"lynxserve-z-bericht-{lastReport.Number}.csv",
+            content);
+    }
+
+    private void StartEdit(JournalEntry entry)
+    {
+        editingEntryId = entry.Id;
+        editAmount = entry.Amount;
+    }
+
+    private void CancelEdit()
+    {
+        editingEntryId = null;
+        editAmount = 0;
+    }
+
+    private async Task SaveEdit()
+    {
+        if (editingEntryId is null)
+        {
+            return;
+        }
+
+        await JournalService.UpdateEntryAsync(editingEntryId.Value, editAmount);
+        editingEntryId = null;
+        editAmount = 0;
+        await LoadSummary();
+        await LoadEntries();
+    }
+
+    private async Task DeleteEntry(int id)
+    {
+        await JournalService.DeleteEntryAsync(id);
+        await LoadSummary();
+        await LoadEntries();
+    }
+
+    private static string GetTypeLabel(JournalEntryType type) => type switch
+    {
+        JournalEntryType.Zahlung => "Zahlung",
+        JournalEntryType.Stornierung => "Stornierung",
+        JournalEntryType.Trinkgeld => "Trinkgeld",
+        _ => type.ToString()
+    };
+}
