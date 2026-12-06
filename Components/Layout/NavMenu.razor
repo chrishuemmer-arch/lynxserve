@@ -130,7 +130,7 @@
             <h2 id="about-title">🐾 LynxServe</h2>
             <p>Bestell- und Kassenverwaltung für Dorfkneipe und Vereinsheim.</p>
             <p>©2026 Feline Systems Ltd.</p>
-            <p class="text-muted mb-0">Version 1.0</p>
+            <p class="text-muted mb-0">Version @GetVersion()</p>
         </div>
     </div>
 }
@@ -376,5 +376,12 @@
             ToastService.Show($"Bargeld-Limit überschritten! Du hast {current:C} (Limit: {maxCash.Value:C}). Bitte abschöpfen.", "warning");
             cashLimitWarned = true;
         }
+    }
+
+    private static string GetVersion()
+    {
+        var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+        var version = assembly.GetName().Version;
+        return version?.ToString(3) ?? "1.0.0";
     }
 }

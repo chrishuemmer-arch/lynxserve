@@ -6,43 +6,51 @@ namespace LynxServe.Services;
 public class UpdateService
 {
     private readonly HttpClient _httpClient;
-    private const string UpdateServerUrl = "http://192.168.2.13:8080";
-    private const string VersionFile = "version.json";
+    private const string GitHubRepo = "chrishuemmer-arch/lynxserve";
+    private const string ApiUrl = $"https://api.github.com/repos/{GitHubRepo}/releases/latest";
 
     public UpdateService()
     {
         _httpClient = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(10)
+            Timeout = TimeSpan.FromSeconds(15)
         };
+        _httpClient.DefaultRequestHeaders.Add("User-Agent", "LynxServe-App");
     }
 
     public async Task<UpdateInfo?> CheckForUpdateAsync()
     {
         try
         {
-            var versionUrl = $"{UpdateServerUrl}/{VersionFile}";
-            var response = await _httpClient.GetAsync(versionUrl);
+            var response = await _httpClient.GetAsync(ApiUrl);
             
             if (!response.IsSuccessStatusCode)
                 return null;
 
             var content = await response.Content.ReadAsStringAsync();
-            var remoteVersion = JsonSerializer.Deserialize<VersionInfo>(content);
+            var release = JsonSerializer.Deserialize<GitHubRelease>(content);
             
-            if (remoteVersion is null)
+            if (release is null || release.Assets.Count == 0)
+                return null;
+
+            // Find the setup exe
+            var setupAsset = release.Assets.FirstOrDefault(a => 
+                a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+            
+            if (setupAsset is null)
                 return null;
 
             var currentVersion = GetCurrentVersion();
+            var latestVersion = release.TagName.TrimStart('v');
             
-            if (IsNewerVersion(remoteVersion.Version, currentVersion))
+            if (IsNewerVersion(latestVersion, currentVersion))
             {
                 return new UpdateInfo
                 {
-                    Version = remoteVersion.Version,
-                    DownloadUrl = remoteVersion.DownloadUrl,
-                    ReleaseNotes = remoteVersion.ReleaseNotes,
-                    IsMandatory = remoteVersion.IsMandatory
+                    Version = latestVersion,
+                    DownloadUrl = setupAsset.BrowserDownloadUrl,
+                    ReleaseNotes = release.Body,
+                    IsMandatory = false
                 };
             }
 
@@ -50,7 +58,7 @@ public class UpdateService
         }
         catch
         {
-            // Server nicht erreichbar - still ignorieren
+            // GitHub nicht erreichbar - still ignorieren
             return null;
         }
     }
@@ -74,7 +82,6 @@ public class UpdateService
 
     private string GetCurrentVersion()
     {
-        // Version aus Assembly-Informationen lesen
         var assembly = System.Reflection.Assembly.GetExecutingAssembly();
         var version = assembly.GetName().Version?.ToString() ?? "1.0.0";
         return version;
@@ -113,10 +120,16 @@ public class UpdateInfo
     public bool IsMandatory { get; set; }
 }
 
-public class VersionInfo
+public class GitHubRelease
 {
-    public string Version { get; set; } = "";
-    public string DownloadUrl { get; set; } = "";
-    public string? ReleaseNotes { get; set; }
-    public bool IsMandatory { get; set; }
+    public string TagName { get; set; } = "";
+    public string? Body { get; set; }
+    public List<GitHubAsset> Assets { get; set; } = new();
+}
+
+public class GitHubAsset
+{
+    public string Name { get; set; } = "";
+    public string BrowserDownloadUrl { get; set; } = "";
+    public long Size { get; set; }
 }

@@ -124,7 +124,7 @@
             <p></p>
             <p></p>
             <p>©2026 Feline Systems Ltd.</p>
-            <p class="text-muted">Version 1.0</p>
+            <p class="text-muted">Version @GetVersion()</p>
         </div>
     </div>
 }
@@ -346,5 +346,12 @@
     {
         await JS.InvokeVoidAsync("lynxServe.setLocalValue", "lynxServe.rememberAdminPage",
             rememberLastPage ? "true" : "false");
+    }
+
+    private static string GetVersion()
+    {
+        var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+        var version = assembly.GetName().Version;
+        return version?.ToString(3) ?? "1.0.0";
     }
 }

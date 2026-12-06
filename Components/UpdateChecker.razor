@@ -1,4 +1,5 @@
 @using LynxServe.Services
+@implements IDisposable
 @inject UpdateService UpdateService
 @inject ToastService ToastService
 @inject UserAccessService UserAccess
@@ -9,6 +10,8 @@
     private UpdateInfo? updateInfo;
     private bool isChecking = false;
     private bool updateAvailable = false;
+    private Timer? updateTimer;
+    private const int UpdateCheckIntervalMinutes = 60; // Check every hour
 
     protected override async Task OnInitializedAsync()
     {
@@ -18,6 +21,18 @@
             await Task.Delay(2000); // Wait 2 seconds after startup
             await CheckForUpdates();
         });
+
+        // Set up periodic update checks
+        updateTimer = new Timer(async _ =>
+        {
+            await CheckForUpdates();
+        }, null, TimeSpan.FromMinutes(UpdateCheckIntervalMinutes), TimeSpan.FromMinutes(UpdateCheckIntervalMinutes));
+    }
+
+    public void Dispose()
+    {
+        updateTimer?.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private async Task CheckForUpdates()
