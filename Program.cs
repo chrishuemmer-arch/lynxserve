@@ -195,22 +195,9 @@ using (var scope = app.Services.CreateScope())
     // Check if license exists
     if (!licenseService.CheckExistingLicense(currentHardwareId))
     {
-        Console.WriteLine("╔══════════════════════════════════════════════════════════════╗");
-        Console.WriteLine("║ LYNXSERVE LIZENZ ERFORDERLICH                                ║");
-        Console.WriteLine("╚══════════════════════════════════════════════════════════════╝");
-        Console.WriteLine();
-        Console.WriteLine($"Hardware-ID: {currentHardwareId}");
-        Console.WriteLine();
-        Console.WriteLine("So aktivierst du LynxServe:");
-        Console.WriteLine("1. Sende diese Hardware-ID an den Entwickler");
-        Console.WriteLine("2. Erhalte einen Lizenzschlüssel");
-        Console.WriteLine("3. Führe aus: LynxServe.exe --license <DEIN_LIZENZSCHLUESSEL>");
-        Console.WriteLine();
-        Console.WriteLine("Oder führe aus: LynxServe.exe --show-hardware-id");
-        Console.WriteLine();
-        Console.WriteLine("Beliebige Taste zum Beenden...");
-        Console.ReadKey();
-        Environment.Exit(1);
+        Console.WriteLine("Keine gültige Lizenz gefunden.");
+        Console.WriteLine($"Lizenz aktivieren: http://localhost:{configuredPort}/license");
+        Console.WriteLine("Oder per Konsole: LynxServe.exe --license <LIZENZSCHLUESSEL>");
     }
 
     if (!db.Products.Any())
@@ -271,6 +258,134 @@ if (!app.Configuration.GetValue<bool>("DisableHttpsRedirection"))
 }
 
 app.UseAntiforgery();
+
+// License activation page (always reachable, even without valid license)
+app.MapGet("/license", (LicenseService licenseService, HardwareIdService hardwareIdService) =>
+{
+    if (licenseService.IsLicensed)
+    {
+        return Results.Redirect("/");
+    }
+
+    var hardwareId = hardwareIdService.GetHardwareId();
+    var html = $$"""
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LynxServe – Lizenz aktivieren</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #f4f3f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+  .card { background: #fff; border-radius: 12px; box-shadow: 0 4px 24px rgba(0,0,0,.08); padding: 32px; max-width: 480px; width: 90%; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #666; font-size: 14px; margin-bottom: 20px; }
+  .hw { background: #f8f8f6; border: 1px solid #e0ded8; border-radius: 8px; padding: 12px; font-family: Consolas, monospace; font-size: 18px; text-align: center; letter-spacing: 1px; margin-bottom: 8px; user-select: all; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 16px 0 6px; }
+  input { width: 100%; padding: 10px 12px; border: 1px solid #ccc; border-radius: 8px; font-size: 15px; font-family: Consolas, monospace; }
+  button { width: 100%; margin-top: 20px; padding: 12px; background: #0d6efd; color: #fff; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; }
+  button:hover { background: #0b5ed7; }
+  .error { color: #dc3545; font-size: 13px; margin-top: 12px; min-height: 18px; }
+  .steps { font-size: 13px; color: #555; line-height: 1.6; margin-top: 20px; padding-top: 16px; border-top: 1px solid #eee; }
+  .steps b { color: #333; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>LynxServe</h1>
+  <div class="sub">Bitte gib deinen Lizenzschlüssel ein, um die App zu aktivieren.</div>
+
+  <label for="hw">Hardware-ID (an den Entwickler senden):</label>
+  <div class="hw" id="hw">{{hardwareId}}</div>
+
+  <label for="key">Lizenzschlüssel:</label>
+  <input id="key" type="text" placeholder="LXS-..." autocomplete="off" spellcheck="false">
+
+  <button onclick="activate()">Aktivieren</button>
+  <div class="error" id="error"></div>
+
+  <div class="steps">
+    <b>So geht's:</b><br>
+    1. Sende die Hardware-ID oben an den Entwickler.<br>
+    2. Du erhältst einen Lizenzschlüssel.<br>
+    3. Gib ihn hier ein und klicke auf "Aktivieren".
+  </div>
+</div>
+<script>
+async function activate() {
+    const key = document.getElementById('key').value.trim();
+    const err = document.getElementById('error');
+    err.textContent = '';
+    if (!key) { err.textContent = 'Bitte Lizenzschlüssel eingeben.'; return; }
+    try {
+        const res = await fetch('/license/activate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: key })
+        });
+        const data = await res.json();
+        if (data.success) {
+            window.location.href = '/';
+        } else {
+            err.textContent = data.error || 'Aktivierung fehlgeschlagen.';
+        }
+    } catch (e) {
+        err.textContent = 'Verbindungsfehler. Bitte erneut versuchen.';
+    }
+}
+document.getElementById('key').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') activate();
+});
+</script>
+</body>
+</html>
+""";
+    return Results.Content(html, "text/html; charset=utf-8");
+});
+
+app.MapPost("/license/activate", async (HttpContext context, LicenseService licenseService, HardwareIdService hardwareIdService) =>
+{
+    var hardwareId = hardwareIdService.GetHardwareId();
+    string? key = null;
+    try
+    {
+        using var reader = new StreamReader(context.Request.Body);
+        var body = await reader.ReadToEndAsync();
+        using var doc = System.Text.Json.JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("key", out var k))
+        {
+            key = k.GetString();
+        }
+    }
+    catch { }
+
+    if (!string.IsNullOrWhiteSpace(key) && licenseService.ValidateOrRegister(key.Trim(), hardwareId))
+    {
+        return Results.Json(new { success = true });
+    }
+    return Results.Json(new { success = false, error = "Ungültiger Lizenzschlüssel oder Hardware-ID stimmt nicht überein." }, statusCode: 400);
+});
+
+// License gate: redirect all requests to /license when not licensed
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path.Value ?? string.Empty;
+    if (path.StartsWith("/license", StringComparison.OrdinalIgnoreCase))
+    {
+        await next();
+        return;
+    }
+
+    var licenseService = context.RequestServices.GetRequiredService<LicenseService>();
+    if (!licenseService.IsLicensed)
+    {
+        context.Response.Redirect("/license");
+        return;
+    }
+
+    await next();
+});
 
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
