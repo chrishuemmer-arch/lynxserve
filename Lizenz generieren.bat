@@ -26,6 +26,6 @@ if "%HWID%"=="" (
 echo.
 echo Generiere Lizenz fuer Hardware-ID: %HWID%
 echo.
-dotnet run -- --generate-license --hardware-id %HWID%
+dotnet run --no-build -- --generate-license --hardware-id %HWID%
 echo.
 pause
