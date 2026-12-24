@@ -11,7 +11,8 @@ public class AdminPinService(IDbContextFactory<OrderDbContext> dbFactory)
     public async Task<bool> IsConfiguredAsync()
     {
         await using var db = await dbFactory.CreateDbContextAsync();
-        return await db.AdminSettings.AnyAsync(settings => settings.Id == SettingsId);
+        return await db.AdminSettings
+            .AnyAsync(settings => settings.Id == SettingsId && !string.IsNullOrEmpty(settings.AdminPinHash));
     }
 
     public async Task<bool> TrySetInitialPinAsync(string pin)
@@ -22,25 +23,20 @@ public class AdminPinService(IDbContextFactory<OrderDbContext> dbFactory)
         }
 
         await using var db = await dbFactory.CreateDbContextAsync();
-        if (await db.AdminSettings.AnyAsync(settings => settings.Id == SettingsId))
+        var settings = await db.AdminSettings.FindAsync(SettingsId);
+        if (settings is not null && !string.IsNullOrEmpty(settings.AdminPinHash))
         {
             return false;
         }
 
-        db.AdminSettings.Add(new AdminSettings
+        if (settings is null)
         {
-            Id = SettingsId,
-            AdminPinHash = PinHasher.Hash(pin)
-        });
-        try
-        {
-            await db.SaveChangesAsync();
-            return true;
+            settings = new AdminSettings { Id = SettingsId };
+            db.AdminSettings.Add(settings);
         }
-        catch (DbUpdateException)
-        {
-            return false;
-        }
+        settings.AdminPinHash = PinHasher.Hash(pin);
+        await db.SaveChangesAsync();
+        return true;
     }
 
     public async Task<bool> VerifyPinAsync(string pin)
