@@ -391,6 +391,18 @@ app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
+// Open browser automatically on startup
+var appUrl = $"http://localhost:{configuredPort}";
+_ = Task.Run(async () =>
+{
+    await Task.Delay(1200);
+    try
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(appUrl) { UseShellExecute = true });
+    }
+    catch { }
+});
+
 app.Run();
 
 static int? TryReadConfiguredPort(string dbPath)
