@@ -24,8 +24,12 @@ if "%HWID%"=="" (
 )
 
 echo.
-echo Generiere Lizenz fuer Hardware-ID: %HWID%
-echo.
-dotnet run --no-build -- --generate-license --hardware-id %HWID%
+set /p EXPIRES="Ablaufdatum (TT.MM.JJJJ) oder LEER fuer unbefristet: "
+
+if "%EXPIRES%"=="" (
+    dotnet run --no-build -- --generate-license --hardware-id %HWID% --perpetual
+) else (
+    dotnet run --no-build -- --generate-license --hardware-id %HWID% --expires %EXPIRES%
+)
 echo.
 pause

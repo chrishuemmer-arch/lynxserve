@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <None Include=".github\copilot-instructions.md" />
+    <Content Include="revoked-licenses.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

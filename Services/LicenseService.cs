@@ -24,6 +24,43 @@ JlPEnBGqH3I95tNpVhZrzEIeP2l9rLJCOFNTNjU2myzi/SLIjQn2Lc2Uwm3ekCcy
     public string? LicenseKey { get; private set; }
     public string? HardwareId { get; private set; }
 
+    private static HashSet<string>? _revokedKeys;
+    private static readonly object _revokedLock = new();
+
+    private static HashSet<string> GetRevokedKeys()
+    {
+        if (_revokedKeys is not null)
+        {
+            return _revokedKeys;
+        }
+        lock (_revokedLock)
+        {
+            if (_revokedKeys is not null)
+            {
+                return _revokedKeys;
+            }
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var path = Path.Combine(AppContext.BaseDirectory, "revoked-licenses.txt");
+                if (File.Exists(path))
+                {
+                    foreach (var line in File.ReadAllLines(path))
+                    {
+                        var trimmed = line.Trim();
+                        if (trimmed.Length > 0 && !trimmed.StartsWith('#'))
+                        {
+                            set.Add(trimmed);
+                        }
+                    }
+                }
+            }
+            catch { }
+            _revokedKeys = set;
+            return set;
+        }
+    }
+
     public bool ValidateOrRegister(string licenseKey, string hardwareId)
     {
         // Validate license key format and signature
@@ -105,63 +142,87 @@ JlPEnBGqH3I95tNpVhZrzEIeP2l9rLJCOFNTNjU2myzi/SLIjQn2Lc2Uwm3ekCcy
         return true;
     }
 
+    // License format: LXS-{EXPIRY}.{signature}
+    // EXPIRY: "PERM" (unbefristet) or "yyyyMMdd" (gueltig bis einschliesslich diesem Tag)
+    // signature: RSA-SHA256 signature over "{hardwareId}|{EXPIRY}"
+
     public static bool IsValidLicenseKey(string key, string hardwareId)
     {
         if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(hardwareId))
             return false;
 
-        // Format: LXS-{base64url signature}
+        // Revoked licenses are rejected
+        if (GetRevokedKeys().Contains(key))
+            return false;
+
+        // Format: LXS-{expiry}.{base64url signature}
         if (!key.StartsWith("LXS-"))
             return false;
 
-        var signaturePart = key.Substring(4);
-        if (string.IsNullOrWhiteSpace(signaturePart))
+        var rest = key.Substring(4);
+        var dotIndex = rest.IndexOf('.');
+        if (dotIndex <= 0 || dotIndex == rest.Length - 1)
             return false;
+
+        var expiryPart = rest.Substring(0, dotIndex);
+        var signaturePart = rest.Substring(dotIndex + 1);
+
+        // Parse and check expiry
+        if (expiryPart != "PERM")
+        {
+            if (expiryPart.Length != 8 ||
+                !DateTime.TryParseExact(expiryPart, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var expiryDate))
+            {
+                return false;
+            }
+            if (DateTime.Now.Date > expiryDate.Date)
+            {
+                return false; // abgelaufen
+            }
+        }
 
         try
         {
             // Decode base64url signature
             var signatureBytes = DecodeBase64Url(signaturePart);
 
-            // Verify signature with public key
+            // Verify signature with public key over "hardwareId|expiry"
             using var rsa = RSA.Create();
             rsa.ImportFromPem(PublicKeyPem);
 
-            var dataBytes = Encoding.UTF8.GetBytes(hardwareId);
-            var isValid = rsa.VerifyData(dataBytes, signatureBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            
-            #if DEBUG
-            Console.WriteLine($"[LicenseService] IsValidLicenseKey: {isValid}");
-            Console.WriteLine($"[LicenseService] HardwareId: {hardwareId}");
-            Console.WriteLine($"[LicenseService] Signature length: {signatureBytes.Length}");
-            #endif
-            
-            return isValid;
+            var dataBytes = Encoding.UTF8.GetBytes($"{hardwareId}|{expiryPart}");
+            return rsa.VerifyData(dataBytes, signatureBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         }
-        catch (Exception ex)
+        catch
         {
-            #if DEBUG
-            Console.WriteLine($"[LicenseService] Error: {ex.Message}");
-            #endif
             return false;
         }
     }
 
-    public static string GenerateLicenseKey(string hardwareId, string privateKeyPem)
+    public static string GenerateLicenseKey(string hardwareId, string privateKeyPem, string expiryPart = "PERM")
     {
         if (string.IsNullOrWhiteSpace(hardwareId) || string.IsNullOrWhiteSpace(privateKeyPem))
             throw new ArgumentException("Hardware ID and private key are required");
 
+        if (expiryPart != "PERM" &&
+            (expiryPart.Length != 8 ||
+             !DateTime.TryParseExact(expiryPart, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture,
+                 System.Globalization.DateTimeStyles.None, out _)))
+        {
+            throw new ArgumentException("Expiry must be 'PERM' or yyyyMMdd");
+        }
+
         using var rsa = RSA.Create();
         rsa.ImportFromPem(privateKeyPem);
 
-        var dataBytes = Encoding.UTF8.GetBytes(hardwareId);
+        var dataBytes = Encoding.UTF8.GetBytes($"{hardwareId}|{expiryPart}");
         var signature = rsa.SignData(dataBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
         var signatureBase64 = Convert.ToBase64String(signature);
         var signatureBase64Url = signatureBase64.Replace('+', '-').Replace('/', '_').TrimEnd('=');
 
-        return $"LXS-{signatureBase64Url}";
+        return $"LXS-{expiryPart}.{signatureBase64Url}";
     }
 
     private static byte[] DecodeBase64Url(string base64Url)

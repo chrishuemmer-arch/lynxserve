@@ -1,0 +1,2 @@
+# Widerrufene Lizenzschlüssel (einer pro Zeile)
+# Werden per --revoke-license hinzugefuegt und bei jedem Release an alle Kunden verteilt

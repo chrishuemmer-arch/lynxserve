@@ -92,9 +92,32 @@ if (args.Contains("--generate-license"))
     }
     else
     {
-        Console.WriteLine("Usage: LynxServe.exe --generate-license --hardware-id <HARDWARE_ID>");
-        Console.WriteLine("Example: LynxServe.exe --generate-license --hardware-id FA294B7AE94B5050");
+        Console.WriteLine("Usage: LynxServe.exe --generate-license --hardware-id <HARDWARE_ID> [--expires <YYYY-MM-DD|PERM>]");
+        Console.WriteLine("Example: LynxServe.exe --generate-license --hardware-id FA294B7AE94B5050 --expires 2027-12-31");
+        Console.WriteLine("         LynxServe.exe --generate-license --hardware-id FA294B7AE94B5050 --perpetual");
         return;
+    }
+
+    // Parse expiry: --expires YYYY-MM-DD or --perpetual (default: 1 year)
+    string expiryPart = "PERM";
+    var expiresIndex = Array.IndexOf(args, "--expires");
+    if (expiresIndex >= 0 && expiresIndex + 1 < args.Length)
+    {
+        var expiresInput = args[expiresIndex + 1];
+        if (DateTime.TryParse(expiresInput, out var expiryDate))
+        {
+            expiryPart = expiryDate.ToString("yyyyMMdd");
+        }
+        else
+        {
+            Console.WriteLine($"Ungültiges Ablaufdatum: {expiresInput} (Format: YYYY-MM-DD)");
+            return;
+        }
+    }
+    else if (!args.Contains("--perpetual"))
+    {
+        // Default: 1 year from now
+        expiryPart = DateTime.Now.AddYears(1).ToString("yyyyMMdd");
     }
 
     // Load private key
@@ -108,11 +131,70 @@ if (args.Contains("--generate-license"))
     }
 
     var privateKeyPem = File.ReadAllText(privateKeyPath);
-    var licenseKey = LicenseService.GenerateLicenseKey(hardwareId, privateKeyPem);
+    var licenseKey = LicenseService.GenerateLicenseKey(hardwareId, privateKeyPem, expiryPart);
 
-    Console.WriteLine($"Generierter Lizenzschlüssel für Hardware-ID {hardwareId}:");
+    var expiryDisplay = expiryPart == "PERM" ? "unbefristet" : $"bis {expiryPart.Substring(6, 2)}.{expiryPart.Substring(4, 2)}.{expiryPart.Substring(0, 4)}";
+    Console.WriteLine($"Generierter Lizenzschlüssel für Hardware-ID {hardwareId} ({expiryDisplay}):");
     Console.WriteLine($"{licenseKey}");
     Console.WriteLine("\nSende diesen Schlüssel an den Kunden.");
+    return;
+}
+
+// Revoke a license key (developer only - adds key to revocation list)
+if (args.Contains("--revoke-license"))
+{
+    var keyIndex = Array.IndexOf(args, "--key");
+    string? licenseKey = null;
+
+    if (keyIndex >= 0 && keyIndex + 1 < args.Length)
+    {
+        licenseKey = args[keyIndex + 1];
+    }
+    else
+    {
+        Console.WriteLine("Usage: LynxServe.exe --revoke-license --key <LIZENZSCHLUESSEL>");
+        Console.WriteLine("Example: LynxServe.exe --revoke-license --key LXS-...");
+        return;
+    }
+
+    if (string.IsNullOrWhiteSpace(licenseKey) || !licenseKey.Trim().StartsWith("LXS-"))
+    {
+        Console.WriteLine("Ungültiger Lizenzschlüssel (muss mit 'LXS-' beginnen).");
+        return;
+    }
+
+    licenseKey = licenseKey.Trim();
+
+    // Find project root (walk up from base directory looking for .csproj)
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    string? projectRoot = null;
+    while (dir is not null)
+    {
+        if (Directory.EnumerateFiles(dir.FullName, "*.csproj").Any())
+        {
+            projectRoot = dir.FullName;
+            break;
+        }
+        dir = dir.Parent;
+    }
+
+    var revokePath = projectRoot is not null
+        ? Path.Combine(projectRoot, "revoked-licenses.txt")
+        : Path.Combine(AppContext.BaseDirectory, "revoked-licenses.txt");
+
+    // Avoid duplicates
+    var existing = File.Exists(revokePath) ? File.ReadAllLines(revokePath) : [];
+    if (existing.Any(line => line.Trim().Equals(licenseKey, StringComparison.OrdinalIgnoreCase)))
+    {
+        Console.WriteLine("Dieser Lizenzschlüssel ist bereits widerrufen.");
+        return;
+    }
+
+    File.AppendAllText(revokePath, licenseKey + Environment.NewLine);
+    Console.WriteLine($"Lizenz widerrufen: {licenseKey}");
+    Console.WriteLine($"Eingetragen in: {revokePath}");
+    Console.WriteLine("\nWICHTIG: Baue eine neue Version und erstelle einen GitHub Release,");
+    Console.WriteLine("damit der Auto-Updater die Sperre an alle Kunden verteilt.");
     return;
 }
 

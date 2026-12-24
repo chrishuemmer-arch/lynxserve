@@ -85,6 +85,12 @@ SectionEnd
 
 ; Uninstaller
 Section "Uninstall"
+    ; Ask whether to delete user data (default: keep)
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Soll die LynxServe-Datenbank, die Lizenz und die Einstellungen ebenfalls geloescht werden? (empfohlen nur bei Weitergabe des PCs)" IDYES DeleteUserData IDNO RemoveProgramFiles
+DeleteUserData:
+    DeleteRegKey HKCU "SOFTWARE\LynxServe"
+    RMDir /r "$LOCALAPPDATA\LynxServe"
+RemoveProgramFiles:
     ; Remove files
     RMDir /r "$INSTDIR"
     
