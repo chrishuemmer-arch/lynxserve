@@ -15,6 +15,8 @@ SetCompressor /SOLID lzma
 
 ; UI
 !define MUI_ABORTWARNING
+!define MUI_ICON "icon.ico"
+!define MUI_UNICON "icon.ico"
 
 ; Pages
 !insertmacro MUI_PAGE_WELCOME

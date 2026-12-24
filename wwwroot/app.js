@@ -27,6 +27,14 @@ window.lynxServe = {
         link.click();
         URL.revokeObjectURL(link.href);
     },
+    printHtml: function (html) {
+        const win = window.open('', '_blank', 'width=800,height=600');
+        if (!win) return;
+        win.document.write(html);
+        win.document.close();
+        win.focus();
+        win.print();
+    },
     hashPin: async function (pin) {
         const data = new TextEncoder().encode(pin);
         const hash = await crypto.subtle.digest('SHA-256', data);

@@ -3,6 +3,8 @@ bin/
 bin-ef/
 obj/
 publish/
+installer/publish/
+installer/LynxServe-Setup.exe
 
 # Datenbank und Backups
 *.db
@@ -14,3 +16,6 @@ backups/
 .vs/
 .vscode/
 *.user
+
+# Sonstiges
+nul

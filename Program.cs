@@ -3,13 +3,130 @@ using LynxServe.Data;
 using LynxServe.Models;
 using LynxServe.Services;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+
+// Generate RSA key pair (one-time setup for developer)
+if (args.Contains("--generate-keys"))
+{
+    using var rsa = RSA.Create(2048);
+    var privateKey = rsa.ExportRSAPrivateKeyPem();
+    var publicKey = rsa.ExportRSAPublicKeyPem();
+
+    var keyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LynxServe");
+    Directory.CreateDirectory(keyDir);
+
+    var privateKeyPath = Path.Combine(keyDir, "license-private-key.pem");
+    var publicKeyPath = Path.Combine(keyDir, "license-public-key.pem");
+
+    File.WriteAllText(privateKeyPath, privateKey);
+    File.WriteAllText(publicKeyPath, publicKey);
+
+    Console.WriteLine("RSA key pair generated successfully!");
+    Console.WriteLine($"Private key saved to: {privateKeyPath}");
+    Console.WriteLine($"Public key saved to: {publicKeyPath}");
+    Console.WriteLine("\nIMPORTANT: Keep the private key safe! Do not share it.");
+    Console.WriteLine("The public key needs to be embedded in the app.");
+    return;
+}
+
+// Show hardware ID (for license request)
+if (args.Contains("--show-hardware-id"))
+{
+    var hardwareIdService = new HardwareIdService();
+    var hardwareId = hardwareIdService.GetHardwareId();
+    Console.WriteLine($"Hardware-ID: {hardwareId}");
+    Console.WriteLine("Sende diese ID an den Entwickler, um einen Lizenzschlüssel zu erhalten.");
+    return;
+}
+
+// Handle license key entry via command line
+if (args.Contains("--license"))
+{
+    var licenseIndex = Array.IndexOf(args, "--license");
+    string? licenseKey = null;
+
+    if (licenseIndex >= 0 && licenseIndex + 1 < args.Length)
+    {
+        licenseKey = args[licenseIndex + 1];
+    }
+    else
+    {
+        Console.WriteLine("Enter license key (format: LXS-...):");
+        licenseKey = Console.ReadLine()?.Trim();
+    }
+
+    if (string.IsNullOrEmpty(licenseKey))
+    {
+        Console.WriteLine("No license key provided.");
+        return;
+    }
+
+    // Get hardware ID
+    var hardwareIdService = new HardwareIdService();
+    var licenseService = new LicenseService();
+    var hardwareId = hardwareIdService.GetHardwareId();
+
+    // Validate and store license
+    if (licenseService.ValidateOrRegister(licenseKey, hardwareId))
+    {
+        Console.WriteLine($"Lizenz erfolgreich aktiviert!");
+        Console.WriteLine($"Hardware-ID: {hardwareId}");
+        Console.WriteLine("Du kannst LynxServe jetzt normal starten.");
+    }
+    else
+    {
+        Console.WriteLine("Ungültiger Lizenzschlüssel oder Hardware-ID stimmt nicht überein.");
+    }
+    return;
+}
+
+// Generate license key (developer only - requires private key)
+if (args.Contains("--generate-license"))
+{
+    var hardwareIndex = Array.IndexOf(args, "--hardware-id");
+    string? hardwareId = null;
+
+    if (hardwareIndex >= 0 && hardwareIndex + 1 < args.Length)
+    {
+        hardwareId = args[hardwareIndex + 1];
+    }
+    else
+    {
+        Console.WriteLine("Usage: LynxServe.exe --generate-license --hardware-id <HARDWARE_ID>");
+        Console.WriteLine("Example: LynxServe.exe --generate-license --hardware-id FA294B7AE94B5050");
+        return;
+    }
+
+    // Load private key
+    var keyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LynxServe");
+    var privateKeyPath = Path.Combine(keyDir, "license-private-key.pem");
+
+    if (!File.Exists(privateKeyPath))
+    {
+        Console.WriteLine("Private key not found. Run '--generate-keys' first.");
+        return;
+    }
+
+    var privateKeyPem = File.ReadAllText(privateKeyPath);
+    var licenseKey = LicenseService.GenerateLicenseKey(hardwareId, privateKeyPem);
+
+    Console.WriteLine($"Generierter Lizenzschlüssel für Hardware-ID {hardwareId}:");
+    Console.WriteLine($"{licenseKey}");
+    Console.WriteLine("\nSende diesen Schlüssel an den Kunden.");
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
-var databasePath = Path.Combine(builder.Environment.ContentRootPath, "lynxserve.db");
+
+// Store database in user-writable location (not Program Files)
+var appDataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LynxServe");
+Directory.CreateDirectory(appDataPath);
+var databasePath = Path.Combine(appDataPath, "lynxserve.db");
+
 builder.Services.AddDbContextFactory<OrderDbContext>(options =>
     options.UseSqlite($"Data Source={databasePath}"));
 builder.Services.AddScoped<OrderService>();
@@ -29,9 +146,10 @@ builder.Services.AddSingleton<TableStatusNotifier>();
 builder.Services.AddSingleton<ProductCatalogNotifier>();
 builder.Services.AddScoped<ToastService>();
 builder.Services.AddSingleton<HardwareIdService>();
+builder.Services.AddSingleton<LicenseService>();
 builder.Services.AddSingleton<UpdateService>();
 
-var configuredPort = TryReadConfiguredPort(databasePath);
+var configuredPort = TryReadConfiguredPort(databasePath) ?? 5710;
 if (configuredPort is > 0 and < 65536)
 {
     builder.WebHost.UseUrls($"http://0.0.0.0:{configuredPort}");
@@ -45,11 +163,13 @@ using (var scope = app.Services.CreateScope())
     using var db = dbFactory.CreateDbContext();
 
     var appliedMigrations = db.Database.GetAppliedMigrations().ToList();
-    var hasUserTables = db.Database
-        .SqlQuery<long>($"SELECT COUNT(*) AS \"Value\" FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__EFMigrationsHistory'")
+    // Check if this is a legacy database (has tables but no migrations)
+    // Only run LegacyDatabaseInitializer if Orders table exists (created by EnsureCreated)
+    var hasOrdersTable = db.Database
+        .SqlQuery<long>($"SELECT COUNT(*) AS \"Value\" FROM sqlite_master WHERE type = 'table' AND name = 'Orders'")
         .First() > 0;
 
-    if (appliedMigrations.Count == 0 && hasUserTables)
+    if (appliedMigrations.Count == 0 && hasOrdersTable)
     {
         // Altbestand: Datenbank wurde vor der Migration-Umstellung per Hand angelegt.
         // Schema nachrüsten und den Initialzustand als Baseline markieren.
@@ -67,13 +187,29 @@ using (var scope = app.Services.CreateScope())
     db.Database.ExecuteSqlRaw(
         "UPDATE Orders SET CompletedAt = CreatedAt WHERE Status = 2 AND CompletedAt IS NULL");
 
-    // Hardware-ID Check
+    // License Check
     var hardwareIdService = scope.ServiceProvider.GetRequiredService<HardwareIdService>();
+    var licenseService = scope.ServiceProvider.GetRequiredService<LicenseService>();
     var currentHardwareId = hardwareIdService.GetHardwareId();
-    if (!hardwareIdService.ValidateOrRegister(currentHardwareId))
+
+    // Check if license exists
+    if (!licenseService.CheckExistingLicense(currentHardwareId))
     {
-        Console.WriteLine($"Hardware-ID mismatch! Expected: {currentHardwareId}");
-        Console.WriteLine("This application is licensed for a different machine.");
+        Console.WriteLine("╔══════════════════════════════════════════════════════════════╗");
+        Console.WriteLine("║ LYNXSERVE LIZENZ ERFORDERLICH                                ║");
+        Console.WriteLine("╚══════════════════════════════════════════════════════════════╝");
+        Console.WriteLine();
+        Console.WriteLine($"Hardware-ID: {currentHardwareId}");
+        Console.WriteLine();
+        Console.WriteLine("So aktivierst du LynxServe:");
+        Console.WriteLine("1. Sende diese Hardware-ID an den Entwickler");
+        Console.WriteLine("2. Erhalte einen Lizenzschlüssel");
+        Console.WriteLine("3. Führe aus: LynxServe.exe --license <DEIN_LIZENZSCHLUESSEL>");
+        Console.WriteLine();
+        Console.WriteLine("Oder führe aus: LynxServe.exe --show-hardware-id");
+        Console.WriteLine();
+        Console.WriteLine("Beliebige Taste zum Beenden...");
+        Console.ReadKey();
         Environment.Exit(1);
     }
 

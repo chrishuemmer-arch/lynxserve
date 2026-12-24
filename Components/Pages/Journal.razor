@@ -20,7 +20,7 @@ else
         <p class="text-muted">Seit dem letzten Z-Abschluss: @summary.From.Value.ToString("dd.MM.yyyy HH:mm")</p>
     }
     <div class="row g-3 mb-4">
-        <div class="col-md-4">
+        <div class="col-md-3">
             <div class="card h-100">
                 <div class="card-body">
                     <div class="text-muted">Aktueller Umsatz</div>
@@ -28,7 +28,7 @@ else
                 </div>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
             <div class="card h-100">
                 <div class="card-body">
                     <div class="text-muted">Trinkgeld</div>
@@ -36,7 +36,7 @@ else
                 </div>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
             <div class="card h-100">
                 <div class="card-body">
                     <div class="text-muted">Zahlungen</div>
@@ -44,7 +44,7 @@ else
                 </div>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
             <div class="card h-100">
                 <div class="card-body">
                     <div class="text-muted">Stornierungen</div>
@@ -76,17 +76,42 @@ else
             <button class="btn btn-outline-success ms-3" @onclick="ExportLastReport">
                 Als CSV speichern
             </button>
+            <button class="btn btn-outline-dark ms-2" @onclick="PrintLastReport">
+                Drucken
+            </button>
         </div>
     }
 
     <h2 class="h4 mt-4">Einzelne Einträge</h2>
+    <div class="d-flex align-items-end gap-2 mb-3">
+        <div>
+            <label class="form-label mb-1">Von</label>
+            <input type="date" class="form-control form-control-sm" style="width: 150px;"
+                   @bind="filterFrom" @bind:after="ApplyFilter" />
+        </div>
+        <div>
+            <label class="form-label mb-1">Bis</label>
+            <input type="date" class="form-control form-control-sm" style="width: 150px;"
+                   @bind="filterTo" @bind:after="ApplyFilter" />
+        </div>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="ClearFilter">Filter zurücksetzen</button>
+        <div class="ms-auto d-flex align-items-center gap-2">
+            <span class="text-muted">Pro Seite:</span>
+            <select class="form-select form-select-sm" style="width: 80px;" @bind="pageSize" @bind:after="OnPageSizeChanged">
+                <option value="20">20</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+                <option value="0">Alle</option>
+            </select>
+        </div>
+    </div>
     @if (entries is null)
     {
         <p>Einträge werden geladen ...</p>
     }
     else if (entries.Count == 0)
     {
-        <p class="text-muted">Keine Einträge vorhanden.</p>
+        <p class="text-muted">Keine Einträge im gewählten Zeitraum vorhanden.</p>
     }
     else
     {
@@ -97,17 +122,19 @@ else
                         <th>Datum</th>
                         <th>Tisch</th>
                         <th>Typ</th>
+                        <th>Kellner</th>
                         <th class="text-end">Betrag</th>
                         <th></th>
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var entry in entries)
+                    @foreach (var entry in PagedEntries)
                     {
                         <tr>
                             <td>@entry.CreatedAt.ToString("dd.MM.yyyy HH:mm")</td>
                             <td>@(entry.TableNumber == 0 ? "Theke" : $"Tisch {entry.TableNumber}")</td>
                             <td>@GetTypeLabel(entry.Type)</td>
+                            <td>@GetUserName(entry.CreatedByUserId)</td>
                             <td class="text-end">@entry.Amount.ToString("C")</td>
                             <td class="text-end">
                                 @if (editingEntryId == entry.Id)
@@ -130,14 +157,41 @@ else
                 </tbody>
             </table>
         </div>
+        @if (TotalPages > 1)
+        {
+            <div class="d-flex align-items-center justify-content-between mt-2">
+                <span class="text-muted">
+                    Seite @EffectivePage von @TotalPages
+                    (@entries.Count Einträge gesamt)
+                </span>
+                <div class="d-flex gap-1">
+                    <button class="btn btn-sm btn-outline-primary" @onclick="PrevPage" disabled="@(EffectivePage <= 1)">Zurück</button>
+                    <button class="btn btn-sm btn-outline-primary" @onclick="NextPage" disabled="@(EffectivePage >= TotalPages)">Weiter</button>
+                </div>
+            </div>
+        }
     }
 
     <h2 class="h4 mt-4">Wechselgeld pro Kellner</h2>
+    <div class="d-flex align-items-center gap-2 mb-3">
+        <label class="form-label mb-0">Kellner:</label>
+        <select class="form-select form-select-sm" style="width: 200px;" @bind="cashFilterUserId">
+            <option value="0">Alle</option>
+            @foreach (var user in users.OrderBy(u => u.Name))
+            {
+                <option value="@user.Id">@user.Name</option>
+            }
+        </select>
+        @if (FilteredCashBalances is not null)
+        {
+            <span class="text-muted">@FilteredCashBalances.Count Einträge</span>
+        }
+    </div>
     @if (cashBalances is null)
     {
         <p>Wechselgeld wird geladen ...</p>
     }
-    else if (cashBalances.Count == 0)
+    else if (FilteredCashBalances is null || FilteredCashBalances.Count == 0)
     {
         <p class="text-muted">Keine Wechselgeld-Einträge vorhanden.</p>
     }
@@ -154,13 +208,13 @@ else
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var balance in cashBalances)
+                    @foreach (var balance in FilteredCashBalances)
                     {
                         var user = users.FirstOrDefault(u => u.Id == balance.UserId);
                         <tr>
                             <td>@balance.CreatedAt.ToString("dd.MM.yyyy HH:mm")</td>
                             <td>@(user?.Name ?? $"Benutzer {balance.UserId}")</td>
-                            <td>@(balance.Type == CashBalanceType.Start ? "Start" : "Ende")</td>
+                            <td>@(balance.Type == CashBalanceType.Start ? "Start" : balance.Type == CashBalanceType.End ? "Ende" : "Abschöpfung")</td>
                             <td class="text-end">@balance.Amount.ToString("C")</td>
                         </tr>
                     }
@@ -182,6 +236,71 @@ else
     private List<AppUser> users = [];
     private int? editingEntryId;
     private decimal editAmount;
+    private DateTime? filterFrom;
+    private DateTime? filterTo;
+    private int pageSize = 50;
+    private int currentPage = 1;
+    private int cashFilterUserId; // 0 = Alle
+
+    private List<UserCashBalance>? FilteredCashBalances
+    {
+        get
+        {
+            if (cashBalances is null)
+            {
+                return null;
+            }
+            if (cashFilterUserId == 0)
+            {
+                return cashBalances;
+            }
+            return cashBalances.Where(b => b.UserId == cashFilterUserId).ToList();
+        }
+    }
+
+    private IEnumerable<JournalEntry> PagedEntries
+    {
+        get
+        {
+            if (entries is null)
+            {
+                return Enumerable.Empty<JournalEntry>();
+            }
+            if (pageSize <= 0)
+            {
+                return entries;
+            }
+            return entries.Skip((EffectivePage - 1) * pageSize).Take(pageSize);
+        }
+    }
+
+    private int TotalPages =>
+        entries is null || entries.Count == 0 || pageSize <= 0
+            ? 1
+            : (int)Math.Ceiling(entries.Count / (double)pageSize);
+
+    private int EffectivePage => Math.Min(currentPage, TotalPages);
+
+    private void OnPageSizeChanged()
+    {
+        currentPage = 1;
+    }
+
+    private void PrevPage()
+    {
+        if (currentPage > 1)
+        {
+            currentPage--;
+        }
+    }
+
+    private void NextPage()
+    {
+        if (currentPage < TotalPages)
+        {
+            currentPage++;
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -198,7 +317,31 @@ else
 
     private async Task LoadEntries()
     {
-        entries = await JournalService.GetEntriesAsync();
+        entries = await JournalService.GetEntriesAsync(filterFrom, filterTo);
+    }
+
+    private async Task ApplyFilter()
+    {
+        currentPage = 1;
+        await LoadEntries();
+    }
+
+    private async Task ClearFilter()
+    {
+        filterFrom = null;
+        filterTo = null;
+        currentPage = 1;
+        await LoadEntries();
+    }
+
+    private string GetUserName(int? userId)
+    {
+        if (userId is null)
+        {
+            return "-";
+        }
+        var user = users.FirstOrDefault(u => u.Id == userId.Value);
+        return user?.Name ?? $"Benutzer {userId}";
     }
 
     private async Task LoadCashBalances()
@@ -243,6 +386,47 @@ else
             "lynxServe.downloadTextFile",
             $"lynxserve-z-bericht-{lastReport.Number}.csv",
             content);
+    }
+
+    private async Task PrintLastReport()
+    {
+        if (lastReport is null)
+        {
+            return;
+        }
+
+        var total = lastReport.Total.ToString("C");
+        var tip = lastReport.TipTotal.ToString("C");
+        var grandTotal = (lastReport.Total + lastReport.TipTotal).ToString("C");
+        var cancel = lastReport.CancellationTotal.ToString("C");
+        var number = lastReport.Number;
+        var closedAt = lastReport.ClosedAt.ToString("dd.MM.yyyy HH:mm");
+        var count = lastReport.PaymentCount;
+
+        var html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\" /><title>Z-Bericht Nr. " + number + "</title>"
+            + "<style>body { font-family: monospace; margin: 40px; font-size: 14px; }"
+            + "h1 { font-size: 18px; text-align: center; margin-bottom: 4px; }"
+            + ".sub { text-align: center; color: #555; margin-bottom: 24px; }"
+            + "table { width: 100%; border-collapse: collapse; margin-top: 16px; }"
+            + "td { padding: 6px 0; border-bottom: 1px dashed #ccc; }"
+            + "td.label { width: 60%; }"
+            + "td.value { text-align: right; font-weight: bold; }"
+            + ".total td { font-size: 16px; border-top: 2px solid #000; border-bottom: 2px solid #000; }"
+            + ".footer { margin-top: 32px; text-align: center; color: #555; font-size: 12px; }"
+            + "</style></head><body>"
+            + "<h1>LynxServe Z-Bericht</h1>"
+            + "<div class=\"sub\">Bericht Nr. " + number + " &mdash; " + closedAt + "</div>"
+            + "<table>"
+            + "<tr><td class=\"label\">Umsatz (ohne Trinkgeld)</td><td class=\"value\">" + total + "</td></tr>"
+            + "<tr><td class=\"label\">Trinkgeld</td><td class=\"value\">" + tip + "</td></tr>"
+            + "<tr class=\"total\"><td class=\"label\">Gesamt</td><td class=\"value\">" + grandTotal + "</td></tr>"
+            + "<tr><td class=\"label\">Anzahl Zahlungen</td><td class=\"value\">" + count + "</td></tr>"
+            + "<tr><td class=\"label\">Stornierungen</td><td class=\"value\">" + cancel + "</td></tr>"
+            + "</table>"
+            + "<div class=\"footer\">Erstellt mit LynxServe</div>"
+            + "</body></html>";
+
+        await JS.InvokeVoidAsync("lynxServe.printHtml", html);
     }
 
     private void StartEdit(JournalEntry entry)

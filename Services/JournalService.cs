@@ -119,8 +119,6 @@ public class JournalService(IDbContextFactory<OrderDbContext> dbFactory)
             .SumAsync(b => b.Amount);
 
         var result = lastStart.Amount + payments + tips - cancellations - abschoepfungen;
-        // Debug-Log (kann später entfernt werden)
-        Console.WriteLine($"DEBUG: Start={lastStart.Amount}, Payments={payments}, Tips={tips}, Cancellations={cancellations}, Abschoepfungen={abschoepfungen}, Result={result}");
         return result;
     }
 
@@ -153,11 +151,22 @@ public class JournalService(IDbContextFactory<OrderDbContext> dbFactory)
         return report;
     }
 
-    public async Task<List<JournalEntry>> GetEntriesAsync()
+    public async Task<List<JournalEntry>> GetEntriesAsync(DateTime? from = null, DateTime? to = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync();
-        return await db.JournalEntries
-            .AsNoTracking()
+        var query = db.JournalEntries.AsNoTracking().AsQueryable();
+
+        if (from is not null)
+        {
+            query = query.Where(entry => entry.CreatedAt >= from.Value);
+        }
+        if (to is not null)
+        {
+            var toExclusive = to.Value.Date.AddDays(1);
+            query = query.Where(entry => entry.CreatedAt < toExclusive);
+        }
+
+        return await query
             .OrderByDescending(entry => entry.CreatedAt)
             .ToListAsync();
     }
