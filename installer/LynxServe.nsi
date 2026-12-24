@@ -13,6 +13,17 @@ InstallDirRegKey HKLM "Software\LynxServe" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
+; Version info for the setup exe itself
+VIProductVersion "1.0.0.0"
+VIFileVersion "1.0.0.0"
+VIAddVersionKey "ProductName" "LynxServe"
+VIAddVersionKey "FileDescription" "LynxServe Installationsprogramm"
+VIAddVersionKey "CompanyName" "Feline Systems Ltd."
+VIAddVersionKey "LegalCopyright" "© 2026 Feline Systems Ltd."
+VIAddVersionKey "FileVersion" "1.0.0"
+VIAddVersionKey "ProductVersion" "1.0.0"
+VIAddVersionKey "OriginalFilename" "LynxServe-Setup.exe"
+
 ; UI
 !define MUI_ABORTWARNING
 !define MUI_ICON "icon.ico"
@@ -47,24 +58,29 @@ Section "LynxServe" SEC01
     CreateShortCut "$SMPROGRAMS\LynxServe\LynxServe.lnk" "$INSTDIR\LynxServe.exe"
     CreateShortCut "$SMPROGRAMS\LynxServe\Deinstallieren.lnk" "$INSTDIR\uninstall.exe"
     
-    ; Register in Add/Remove Programs
+    ; Create firewall rule
+    ExecWait 'netsh advfirewall firewall add rule name="LynxServe" dir=in action=allow protocol=TCP localport=5710'
+    
+    ; Create uninstaller
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+
+    ; Register in Add/Remove Programs (complete metadata)
+    ; EstimatedSize in KB (~140 MB install size)
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "DisplayName" "LynxServe"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "UninstallString" "$INSTDIR\uninstall.exe"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "QuietUninstallString" "$INSTDIR\uninstall.exe /S"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "DisplayIcon" "$INSTDIR\LynxServe.exe"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "Publisher" "LynxServe"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "Publisher" "Feline Systems Ltd."
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "DisplayVersion" "1.0.0"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "InstallLocation" "$INSTDIR"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "URLInfoAbout" "https://github.com/chrishuemmer-arch/lynxserve"
+    WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "EstimatedSize" 140000
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "NoModify" 1
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\LynxServe" "NoRepair" 1
     
     ; Register in registry
     WriteRegStr HKLM "Software\LynxServe" "InstallDir" "$INSTDIR"
     WriteRegStr HKLM "Software\LynxServe" "Version" "1.0.0"
-    
-    ; Create firewall rule
-    ExecWait 'netsh advfirewall firewall add rule name="LynxServe" dir=in action=allow protocol=TCP localport=5710'
-    
-    ; Create uninstaller
-    WriteUninstaller "$INSTDIR\uninstall.exe"
 SectionEnd
 
 ; Uninstaller
