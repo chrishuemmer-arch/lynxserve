@@ -6,6 +6,16 @@
 @inject AdminAccessService AdminAccess
 @inject IJSRuntime JS
 
+@if (UpdateCheck.AvailableUpdate is not null && AdminAccess.IsAuthenticated)
+{
+    <div style="position:fixed;bottom:1rem;right:1rem;background:#1a1a2e;color:#fff;padding:0.75rem 1rem;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,0.3);display:flex;align-items:center;gap:0.75rem;z-index:9999;">
+        <span>🆕 Update: <strong>@UpdateCheck.AvailableUpdate.Version</strong></span>
+        <button class="btn btn-sm btn-primary" @onclick="InstallUpdate" disabled="@isInstalling">
+            @(isInstalling ? "Installiere..." : "Jetzt aktualisieren")
+        </button>
+    </div>
+}
+
 @code {
     private string? notifiedVersion;
     private bool isInstalling = false;
