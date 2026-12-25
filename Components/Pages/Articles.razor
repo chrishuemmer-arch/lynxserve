@@ -1,5 +1,6 @@
 @page "/articles"
 @inject ProductService ProductService
+@inject IJSRuntime JS
 
 <AdminGate>
 
@@ -74,6 +75,23 @@
         @if (!string.IsNullOrEmpty(message))
         {
             <div class="alert alert-success mt-3 mb-0">@message</div>
+        }
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body py-2 d-flex align-items-center gap-3">
+        <span class="text-muted small">Datenaustausch:</span>
+        <button class="btn btn-sm btn-outline-primary" @onclick="ExportCsv" disabled="@(products is null)">
+            CSV exportieren
+        </button>
+        <label class="btn btn-sm btn-outline-secondary mb-0" style="cursor:pointer">
+            CSV importieren
+            <InputFile OnChange="ImportCsv" accept=".csv,.txt" style="display:none" />
+        </label>
+        @if (importMessage is not null)
+        {
+            <span class="small @importMessageClass">@importMessage</span>
         }
     </div>
 </div>
@@ -651,5 +669,58 @@ else
     {
         editingProduct.ButtonColor = GetProductColor(product);
         message = $"Farbe von „{product.Name}“ übernommen. Bitte den Zielartikel speichern.";
+    }
+
+    // ── CSV Import / Export ──────────────────────────────────────────────
+    private string? importMessage;
+    private string importMessageClass = "text-success";
+
+    private async Task ExportCsv()
+    {
+        var csv = await ProductService.ExportProductsCsvAsync();
+        var fileName = $"lynxserve-artikel-{DateTime.Now:yyyyMMdd-HHmm}.csv";
+        await JS.InvokeVoidAsync("lynxServe.downloadTextFile", fileName, csv);
+    }
+
+    private async Task ImportCsv(InputFileChangeEventArgs e)
+    {
+        importMessage = null;
+        try
+        {
+            var file = e.File;
+            if (file.Size > 5 * 1024 * 1024)
+            {
+                importMessage = "Datei zu groß (max. 5 MB).";
+                importMessageClass = "text-danger";
+                return;
+            }
+
+            string csv;
+            using (var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024))
+            using (var reader = new StreamReader(stream))
+            {
+                csv = await reader.ReadToEndAsync();
+            }
+
+            var (imported, updated, errors) = await ProductService.ImportProductsCsvAsync(csv);
+            await LoadProducts();
+
+            if (errors.Count > 0)
+            {
+                importMessage = $"Import: {imported} neu, {updated} aktualisiert, {errors.Count} Fehler. " +
+                    string.Join(" | ", errors.Take(3)) + (errors.Count > 3 ? " ..." : "");
+                importMessageClass = "text-warning";
+            }
+            else
+            {
+                importMessage = $"Import erfolgreich: {imported} neue Artikel, {updated} aktualisiert.";
+                importMessageClass = "text-success";
+            }
+        }
+        catch (Exception ex)
+        {
+            importMessage = $"Import fehlgeschlagen: {ex.Message}";
+            importMessageClass = "text-danger";
+        }
     }
 }
