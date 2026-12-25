@@ -230,6 +230,8 @@ builder.Services.AddScoped<ToastService>();
 builder.Services.AddSingleton<HardwareIdService>();
 builder.Services.AddSingleton<LicenseService>();
 builder.Services.AddSingleton<UpdateService>();
+builder.Services.AddSingleton<UpdateCheckService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateCheckService>());
 
 var configuredPort = TryReadConfiguredPort(databasePath) ?? 5710;
 if (configuredPort is > 0 and < 65536)
@@ -424,6 +426,29 @@ document.getElementById('key').addEventListener('keydown', function(e) {
 </html>
 """;
     return Results.Content(html, "text/html; charset=utf-8");
+});
+
+// Update installieren: startet den heruntergeladenen Installer (beendet die App selbst)
+app.MapPost("/update/install", (UpdateCheckService updateCheck) =>
+{
+    var info = updateCheck.AvailableUpdate;
+    if (info?.DownloadPath is null || !File.Exists(info.DownloadPath))
+    {
+        return Results.NotFound(new { success = false, error = "Kein Update vorhanden oder noch nicht heruntergeladen." });
+    }
+    try
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = info.DownloadPath,
+            UseShellExecute = true
+        });
+        return Results.Ok(new { success = true });
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { success = false, error = ex.Message });
+    }
 });
 
 app.MapPost("/license/activate", async (HttpContext context, LicenseService licenseService, HardwareIdService hardwareIdService) =>

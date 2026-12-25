@@ -1,91 +1,75 @@
 @using LynxServe.Services
 @implements IDisposable
-@inject UpdateService UpdateService
+@inject UpdateCheckService UpdateCheck
 @inject ToastService ToastService
 @inject UserAccessService UserAccess
 @inject AdminAccessService AdminAccess
 @inject IJSRuntime JS
 
 @code {
-    private UpdateInfo? updateInfo;
-    private bool isChecking = false;
-    private bool updateAvailable = false;
-    private Timer? updateTimer;
-    private const int UpdateCheckIntervalMinutes = 60; // Check every hour
+    private string? notifiedVersion;
+    private bool isInstalling = false;
 
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        // Check for updates on startup (after a delay to not block UI)
-        _ = Task.Run(async () =>
+        UpdateCheck.UpdateAvailableChanged += OnUpdateAvailable;
+        // Falls Update schon beim Laden verfügbar war
+        if (UpdateCheck.AvailableUpdate is not null && AdminAccess.IsAuthenticated)
         {
-            await Task.Delay(2000); // Wait 2 seconds after startup
-            await CheckForUpdates();
-        });
-
-        // Set up periodic update checks
-        updateTimer = new Timer(async _ =>
-        {
-            await CheckForUpdates();
-        }, null, TimeSpan.FromMinutes(UpdateCheckIntervalMinutes), TimeSpan.FromMinutes(UpdateCheckIntervalMinutes));
+            notifiedVersion = UpdateCheck.AvailableUpdate.Version;
+            ToastService.Show($"Update verfügbar: Version {UpdateCheck.AvailableUpdate.Version}", "info");
+        }
     }
 
-    public void Dispose()
+    private void OnUpdateAvailable()
     {
-        updateTimer?.Dispose();
-        GC.SuppressFinalize(this);
-    }
-
-    private async Task CheckForUpdates()
-    {
-        if (isChecking) return;
-        isChecking = true;
-
-        try
+        var update = UpdateCheck.AvailableUpdate;
+        if (update is null || notifiedVersion == update.Version)
         {
-            updateInfo = await UpdateService.CheckForUpdateAsync();
-            updateAvailable = updateInfo != null;
+            return;
+        }
+        notifiedVersion = update.Version;
 
-            if (updateAvailable && updateInfo != null)
+        // Toast nur für authentifizierte Admins
+        if (AdminAccess.IsAuthenticated)
+        {
+            InvokeAsync(() =>
             {
-                // Show notification to admin users
-                if (AdminAccess.IsAuthenticated)
-                {
-                    ToastService.Show($"Update verfügbar: Version {updateInfo.Version}", "info");
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            // Silent fail - don't show error to user
-            Console.WriteLine($"Update check failed: {ex.Message}");
-        }
-        finally
-        {
-            isChecking = false;
+                ToastService.Show($"Update verfügbar: Version {update.Version}", "info");
+                StateHasChanged();
+            });
         }
     }
 
     public async Task<bool> InstallUpdate()
     {
-        if (updateInfo == null) return false;
-
+        if (isInstalling) return false;
+        isInstalling = true;
         try
         {
-            var downloadPath = Path.Combine(Path.GetTempPath(), $"LynxServe-Setup-{updateInfo.Version}.exe");
-            var success = await UpdateService.DownloadUpdateAsync(updateInfo, downloadPath);
-
-            if (success)
+            var response = await JS.InvokeAsync<HttpResponseMessage>("fetch", "/update/install", new { method = "POST" });
+            if (!response.IsSuccessStatusCode)
             {
-                // Launch installer
-                await JS.InvokeVoidAsync("eval", $"window.open('file:///{downloadPath.Replace('\\', '/')}', '_blank')");
-                return true;
+                ToastService.Show("Update konnte nicht gestartet werden.", "error");
+                return false;
             }
+            ToastService.Show("Update wird installiert – die App wird neu gestartet.", "success");
+            return true;
         }
         catch (Exception ex)
         {
             ToastService.Show($"Update fehlgeschlagen: {ex.Message}", "error");
+            return false;
         }
+        finally
+        {
+            isInstalling = false;
+        }
+    }
 
-        return false;
+    public void Dispose()
+    {
+        UpdateCheck.UpdateAvailableChanged -= OnUpdateAvailable;
+        GC.SuppressFinalize(this);
     }
 }

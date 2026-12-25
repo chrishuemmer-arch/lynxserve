@@ -24,6 +24,11 @@ VIAddVersionKey "FileVersion" "1.0.0"
 VIAddVersionKey "ProductVersion" "1.0.0"
 VIAddVersionKey "OriginalFilename" "LynxServe-Setup.exe"
 
+; Beim Installieren laufende App beenden, sonst sind EXE-Dateien gesperrt
+Function .onInit
+    nsExec::ExecToLog 'taskkill /F /IM LynxServe.exe'
+FunctionEnd
+
 ; UI
 !define MUI_ABORTWARNING
 !define MUI_ICON "icon.ico"

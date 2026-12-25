@@ -118,6 +118,7 @@ public class UpdateInfo
     public string DownloadUrl { get; set; } = "";
     public string? ReleaseNotes { get; set; }
     public bool IsMandatory { get; set; }
+    public string? DownloadPath { get; set; }
 }
 
 public class GitHubRelease
