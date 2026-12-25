@@ -91,8 +91,9 @@ JlPEnBGqH3I95tNpVhZrzEIeP2l9rLJCOFNTNjU2myzi/SLIjQn2Lc2Uwm3ekCcy
             return true;
         }
 
-        // Check if license matches
-        if (storedLicense != licenseKey)
+        // Check if license matches - only reject if the stored license is
+        // still valid for this hardware (allows replacing expired/revoked/old-format keys)
+        if (storedLicense != licenseKey && IsValidLicenseKey(storedLicense, hardwareId))
         {
             #if DEBUG
             Console.WriteLine("[LicenseService] License mismatch");
