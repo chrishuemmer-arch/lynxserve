@@ -1,8 +1,11 @@
 @page "/settings"
+@implements IDisposable
 @inject PrinterService Printers
 @inject AppSettingsService AppSettings
 @inject IConfiguration Config
 @inject IJSRuntime JS
+@inject UpdateCheckService UpdateCheck
+@inject ToastService ToastService
 
 <PageTitle>Einstellungen - LynxServe</PageTitle>
 
@@ -172,6 +175,31 @@
             </div>
         </div></div>
     </div>
+    <div class="col-lg-6">
+        <div class="card h-100"><div class="card-body">
+            <h5 class="card-title">Update</h5>
+            <p class="text-muted small">Aktuelle Version: <strong>@currentVersion</strong></p>
+            @if (UpdateCheck.AvailableUpdate is not null)
+            {
+                <div class="alert alert-info py-2">
+                    Update verfügbar: <strong>@UpdateCheck.AvailableUpdate.Version</strong>
+                </div>
+                <button class="btn btn-primary" @onclick="InstallUpdate" disabled="@updateInstalling">
+                    @(updateInstalling ? "Installiere..." : "Update installieren")
+                </button>
+                @if (!string.IsNullOrEmpty(updateMessage))
+                {
+                    <div class="alert @(updateOk ? "alert-success" : "alert-danger") py-2 mt-2 mb-0">@updateMessage</div>
+                }
+            }
+            else
+            {
+                <p class="text-muted small mb-0">
+                    @(UpdateCheck.IsChecking ? "Prüfe auf Updates..." : "Sie verwenden die neueste Version.")
+                </p>
+            }
+        </div></div>
+    </div>
     <div class="col-12">
         <div class="card"><div class="card-body">
             <h5 class="card-title">Küchenbon Schriftgröße</h5>
@@ -285,9 +313,45 @@
     private bool enableOrderReadySound = true;
     private bool orderReadySoundOk;
     private string? orderReadySoundMessage;
+    private readonly string currentVersion =
+        System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
+    private bool updateInstalling;
+    private bool updateOk;
+    private string? updateMessage;
+
+    private async Task InstallUpdate()
+    {
+        updateInstalling = true;
+        updateMessage = null;
+        try
+        {
+            var response = await JS.InvokeAsync<HttpResponseMessage>("fetch", "/update/install", new { method = "POST" });
+            if (response.IsSuccessStatusCode)
+            {
+                updateOk = true;
+                updateMessage = "Update wird installiert – die App wird neu gestartet.";
+                ToastService.Show("Update wird installiert.", "success");
+            }
+            else
+            {
+                updateOk = false;
+                updateMessage = "Update konnte nicht gestartet werden.";
+            }
+        }
+        catch (Exception ex)
+        {
+            updateOk = false;
+            updateMessage = $"Fehler: {ex.Message}";
+        }
+        finally
+        {
+            updateInstalling = false;
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
+        UpdateCheck.UpdateAvailableChanged += OnUpdateChanged;
         var kitchen = await Printers.GetKitchenEndpointAsync();
         var counter = await Printers.GetCounterEndpointAsync();
         kitchenIp = kitchen.Ip;
@@ -307,6 +371,17 @@
         activeUrls = BuildReachableUrls(Config["urls"]);
         savedKitchen = FormatEndpoint(kitchenIp, kitchenPort);
         savedCounter = FormatEndpoint(counterIp, counterPort);
+    }
+
+    private void OnUpdateChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        UpdateCheck.UpdateAvailableChanged -= OnUpdateChanged;
+        GC.SuppressFinalize(this);
     }
 
     private static string BuildReachableUrls(string? urls)
