@@ -14,14 +14,14 @@ RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
 ; Version info for the setup exe itself
-VIProductVersion "1.0.6.0"
-VIFileVersion "1.0.6.0"
+VIProductVersion "1.0.7.0"
+VIFileVersion "1.0.7.0"
 VIAddVersionKey "ProductName" "LynxServe"
 VIAddVersionKey "FileDescription" "LynxServe Installationsprogramm"
 VIAddVersionKey "CompanyName" "Feline Systems Ltd."
 VIAddVersionKey "LegalCopyright" "© 2026 Feline Systems Ltd."
-VIAddVersionKey "FileVersion" "1.0.6"
-VIAddVersionKey "ProductVersion" "1.0.6"
+VIAddVersionKey "FileVersion" "1.0.7"
+VIAddVersionKey "ProductVersion" "1.0.7"
 VIAddVersionKey "OriginalFilename" "LynxServe-Setup.exe"
 
 ; Beim Installieren laufende App beenden, sonst sind EXE-Dateien gesperrt
