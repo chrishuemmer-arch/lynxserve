@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using LynxServe.Data;
 using LynxServe.Models;
 using Microsoft.EntityFrameworkCore;
@@ -269,6 +270,13 @@ public class PrinterService(IDbContextFactory<OrderDbContext> dbFactory, ILogger
         }
 
         return await SendAsync(endpoint, BuildCustomerReceiptSlip(tableNumber, orders, given, change), "Kundenbon");
+    }
+
+    /// <summary>Druckt einen gespeicherten Kundenbon (Nachdruck aus dem Journal).</summary>
+    public async Task<bool> PrintReceiptRecordAsync(ReceiptRecord receipt)
+    {
+        var orders = JsonSerializer.Deserialize<List<Order>>(receipt.ItemsJson) ?? [];
+        return await PrintCustomerReceiptAsync(receipt.TableNumber, orders, receipt.Given, receipt.Change);
     }
 
     private static byte[] BuildCustomerReceiptSlip(int tableNumber, IReadOnlyList<Order> orders, decimal given, decimal change)

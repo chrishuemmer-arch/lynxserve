@@ -168,6 +168,17 @@ public class JournalService(IDbContextFactory<OrderDbContext> dbFactory)
         return report;
     }
 
+    /// <summary>Letzte Kundenbons für Nachdruck (neueste zuerst).</summary>
+    public async Task<List<ReceiptRecord>> GetReceiptsAsync(int take = 20)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        return await db.Receipts
+            .AsNoTracking()
+            .OrderByDescending(receipt => receipt.CreatedAt)
+            .Take(take)
+            .ToListAsync();
+    }
+
     public async Task<List<JournalEntry>> GetEntriesAsync(DateTime? from = null, DateTime? to = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync();

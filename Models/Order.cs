@@ -153,6 +153,16 @@ public class ZReport
     public decimal CancellationTotal { get; set; }
 }
 
+public class ReceiptRecord
+{
+    public int Id { get; set; }
+    public int TableNumber { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public decimal Given { get; set; }
+    public decimal Change { get; set; }
+    public string ItemsJson { get; set; } = "[]";
+}
+
 public class JournalSummary
 {
     public DateTime? From { get; set; }

@@ -13,6 +13,7 @@ public class OrderDbContext(DbContextOptions<OrderDbContext> options) : DbContex
     public DbSet<TablePayment> TablePayments => Set<TablePayment>();
     public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
     public DbSet<ZReport> ZReports => Set<ZReport>();
+    public DbSet<ReceiptRecord> Receipts => Set<ReceiptRecord>();
     public DbSet<AdminSettings> AdminSettings => Set<AdminSettings>();
     public DbSet<AppUser> Users => Set<AppUser>();
     public DbSet<UserCashBalance> UserCashBalances => Set<UserCashBalance>();

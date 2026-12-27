@@ -1,6 +1,7 @@
 using LynxServe.Data;
 using LynxServe.Models;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace LynxServe.Services;
 
@@ -364,6 +365,14 @@ public class OrderService(
         }
 
         journalService.AddPayment(db, tableNumber, remaining, userId);
+        db.Receipts.Add(new ReceiptRecord
+        {
+            TableNumber = tableNumber,
+            CreatedAt = DateTime.Now,
+            Given = given,
+            Change = change,
+            ItemsJson = SerializeReceiptItems(orders)
+        });
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         statusNotifier.NotifyChanged();
@@ -408,11 +417,29 @@ public class OrderService(
 
         journalService.AddPayment(db, tableNumber, total, userId);
         journalService.AddTip(db, tableNumber, tip, userId);
+        db.Receipts.Add(new ReceiptRecord
+        {
+            TableNumber = tableNumber,
+            CreatedAt = DateTime.Now,
+            Given = given,
+            Change = given - total - tip,
+            ItemsJson = SerializeReceiptItems(orders)
+        });
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         statusNotifier.NotifyChanged();
         return (true, given - total - tip);
     }
+
+    private static string SerializeReceiptItems(IEnumerable<Order> orders) =>
+        JsonSerializer.Serialize(orders.Select(order => new
+        {
+            order.ProductName,
+            order.OptionsText,
+            order.Note,
+            order.Quantity,
+            order.UnitPrice
+        }));
 
     public async Task<List<Order>> GetOrdersAsync(bool includeHistory = false, DateTime? from = null, DateTime? to = null, IReadOnlyCollection<ProductCategory>? categories = null)
     {

@@ -1,6 +1,8 @@
 @page "/journal"
 @inject JournalService JournalService
 @inject UserService UserService
+@inject PrinterService Printers
+@inject ToastService ToastService
 @inject IJSRuntime JS
 
 <AdminGate>
@@ -128,6 +130,48 @@ else
             <button class="btn btn-outline-dark ms-2" @onclick="PrintLastReport">
                 Drucken
             </button>
+        </div>
+    }
+
+    <h2 class="h4 mt-4">Kundenbons nachdrucken</h2>
+    @if (receipts is null)
+    {
+        <p class="text-muted">Bons werden geladen ...</p>
+    }
+    else if (receipts.Count == 0)
+    {
+        <p class="text-muted">Noch keine Bons vorhanden.</p>
+    }
+    else
+    {
+        <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+            <table class="table table-sm table-striped">
+                <thead>
+                    <tr>
+                        <th>Datum</th>
+                        <th>Tisch</th>
+                        <th class="text-end">Gegeben</th>
+                        <th class="text-end">Rückgeld</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var receipt in receipts)
+                    {
+                        <tr>
+                            <td>@receipt.CreatedAt.ToString("dd.MM.yyyy HH:mm")</td>
+                            <td>@(receipt.TableNumber == 0 ? "Theke" : $"Tisch {receipt.TableNumber}")</td>
+                            <td class="text-end">@receipt.Given.ToString("C")</td>
+                            <td class="text-end">@receipt.Change.ToString("C")</td>
+                            <td class="text-end">
+                                <button class="btn btn-sm btn-outline-primary" @onclick="() => PrintReceipt(receipt)" disabled="@isPrintingReceipt">
+                                    Drucken
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
         </div>
     }
 
@@ -282,6 +326,8 @@ else
     private bool confirmZ;
     private List<JournalEntry>? entries;
     private List<UserCashBalance>? cashBalances;
+    private List<ReceiptRecord>? receipts;
+    private bool isPrintingReceipt;
     private static readonly string[] checklistItems = [
         "Offene Bestellungen geprüft",
         "Unbezahlte Tische geklärt",
@@ -373,6 +419,33 @@ else
         await LoadEntries();
         await LoadCashBalances();
         await LoadUsers();
+        receipts = await JournalService.GetReceiptsAsync();
+    }
+
+    private async Task PrintReceipt(ReceiptRecord receipt)
+    {
+        if (isPrintingReceipt)
+        {
+            return;
+        }
+
+        isPrintingReceipt = true;
+        try
+        {
+            var ok = await Printers.PrintReceiptRecordAsync(receipt);
+            if (!ok)
+            {
+                ToastService.Show("Kundenbon konnte nicht gedruckt werden. Bitte Drucker prüfen.", "error");
+            }
+            else
+            {
+                ToastService.Show("Kundenbon gedruckt.", "success");
+            }
+        }
+        finally
+        {
+            isPrintingReceipt = false;
+        }
     }
 
     private async Task LoadSummary()
