@@ -329,7 +329,12 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-app.Services.GetRequiredService<DatabaseBackupService>().CreateBackup();
+// Tägliches Backup – nur wenn für heute noch keines existiert (verhindert Backup-Flut bei Neustarts)
+var backupService = app.Services.GetRequiredService<DatabaseBackupService>();
+if (!backupService.BackupExistsToday())
+{
+    backupService.CreateBackup();
+}
 
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())

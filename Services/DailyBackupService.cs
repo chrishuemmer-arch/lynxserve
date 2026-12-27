@@ -7,7 +7,6 @@ namespace LynxServe.Services;
 /// </summary>
 public sealed class DailyBackupService(
     DatabaseBackupService backupService,
-    IWebHostEnvironment environment,
     ILogger<DailyBackupService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -17,12 +16,7 @@ public sealed class DailyBackupService(
         {
             try
             {
-                var backupDirectory = Path.Combine(environment.ContentRootPath, "backups");
-                var todayPrefix = $"lynxserve-{DateTime.Now:yyyyMMdd}-";
-                var backupExistsToday = Directory.Exists(backupDirectory) &&
-                    Directory.EnumerateFiles(backupDirectory, $"{todayPrefix}*.db").Any();
-
-                if (!backupExistsToday)
+                if (!backupService.BackupExistsToday())
                 {
                     backupService.CreateBackup();
                     logger.LogInformation("Tägliche Datenbanksicherung erstellt.");

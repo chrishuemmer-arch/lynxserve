@@ -32,6 +32,14 @@ public sealed class DatabaseBackupService(IWebHostEnvironment environment, ILogg
         logger.LogInformation("Datenbanksicherung erstellt: {BackupPath}", backupPath);
     }
 
+    /// <summary>Gibt true zurück, wenn heute bereits ein Backup existiert.</summary>
+    public bool BackupExistsToday()
+    {
+        var todayPrefix = $"lynxserve-{DateTime.Now:yyyyMMdd}-";
+        return Directory.Exists(BackupDirectory) &&
+            Directory.EnumerateFiles(BackupDirectory, $"{todayPrefix}*.db").Any();
+    }
+
     /// <summary>Listet verfügbare Backups (neueste zuerst).</summary>
     public List<BackupInfo> GetBackups()
     {
