@@ -78,6 +78,12 @@ else
                                     {
                                         <div class="text-end">
                                             <small class="d-block text-muted">Wird als Verlust erfasst; der Lagerbestand bleibt unverändert.</small>
+                                            <select class="form-select form-select-sm mt-1" style="width:auto; display:inline-block;" @bind="stornoReason">
+                                                @foreach (var reason in StornoReasons)
+                                                {
+                                                    <option value="@reason">@reason</option>
+                                                }
+                                            </select>
                                             <button class="btn btn-sm btn-danger mt-1"
                                                     @onclick="() => CancelCompletedOrder(item.First().Id, item.Key.ProductName)">
                                                 Als Verlust stornieren
@@ -137,6 +143,12 @@ else
                         }
                         else
                         {
+                            <select class="form-select form-select-sm mt-3 ms-2" style="width:auto; display:inline-block;" @bind="stornoReason">
+                                @foreach (var reason in StornoReasons)
+                                {
+                                    <option value="@reason">@reason</option>
+                                }
+                            </select>
                             <button class="btn btn-danger mt-3 ms-2" @onclick="CancelTable">
                                 Wirklich alles stornieren
                             </button>
@@ -400,6 +412,8 @@ else
     private readonly HashSet<int> selectedOrderIds = [];
     private bool confirmCancelTable;
     private int? confirmLossCancellationId;
+    private string stornoReason = "Fehlbestellung";
+    private static readonly string[] StornoReasons = ["Fehlbestellung", "Qualitätsproblem", "Gast-Anforderung", "Falsch bestellt", "Sonstiges"];
     private bool isSubmitting;
     private bool orderSent;
     private Product? selectedProduct;
@@ -530,6 +544,10 @@ else
             return;
         }
 
+        var selectedOrders = tableOrders?
+            .Where(o => selectedOrderIds.Contains(o.Id))
+            .ToList() ?? [];
+
         var result = await Orders.PaySelectedAsync(Id, selectedOrderIds, given.Value, Tip, ActiveUser?.Id);
         if (!result.Success)
         {
@@ -538,6 +556,10 @@ else
         }
 
         message = $"Anteil bezahlt. Rückgeld: {result.Change:C}.";
+        if (selectedOrders.Count > 0 && await AppSettings.GetPrintCustomerReceiptAsync())
+        {
+            await Printers.PrintCustomerReceiptAsync(Id, selectedOrders, given.Value, result.Change);
+        }
         selectedOrderIds.Clear();
         given = null;
         paymentAmount = null;
@@ -703,7 +725,7 @@ else
         }
 
         var cancelledOrders = tableOrders?.Where(o => o.Status != OrderStatus.Erledigt && o.Status != OrderStatus.Storniert && o.Status != OrderStatus.Entwurf && !o.Paid).ToList();
-        await Orders.CancelTableAsync(Id);
+        await Orders.CancelTableAsync(Id, stornoReason);
         if (cancelledOrders?.Count > 0 && await Printers.IsKitchenConfiguredAsync())
         {
             await Printers.PrintCancellationAsync(Id, cancelledOrders);
@@ -755,7 +777,7 @@ else
     private async Task CancelOne(int orderId, string productName)
     {
         var cancelledOrder = tableOrders?.FirstOrDefault(o => o.Id == orderId);
-        await Orders.CancelOneAsync(Id, orderId);
+        await Orders.CancelOneAsync(Id, orderId, stornoReason);
         // Nur Storno-Bon drucken, wenn die Bestellung tatsächlich an die Küche gesendet wurde
         if (cancelledOrder is not null && cancelledOrder.Status != OrderStatus.Entwurf && await Printers.IsKitchenConfiguredAsync())
         {
@@ -769,7 +791,7 @@ else
     {
         var cancelledOrder = tableOrders?.FirstOrDefault(o => o.Id == orderId);
         confirmLossCancellationId = null;
-        await Orders.CancelOneAsync(Id, orderId);
+        await Orders.CancelOneAsync(Id, orderId, stornoReason);
         // Nur Storno-Bon drucken, wenn die Bestellung tatsächlich an die Küche gesendet wurde
         if (cancelledOrder is not null && cancelledOrder.Status != OrderStatus.Entwurf && await Printers.IsKitchenConfiguredAsync())
         {
@@ -811,10 +833,20 @@ else
             return;
         }
 
+        var receiptOrders = tableOrders?
+            .Where(o => o.Status == OrderStatus.Erledigt && !o.Paid)
+            .ToList() ?? [];
+
         var change = await Orders.PayAsync(Id, given.Value, ActiveUser?.Id);
         message = change.HasValue
             ? $"Zahlung abgeschlossen. Rückgeld: {change.Value:C}."
             : "Teilzahlung gebucht. Der verbleibende Betrag bleibt offen.";
+
+        if (change.HasValue && receiptOrders.Count > 0 && await AppSettings.GetPrintCustomerReceiptAsync())
+        {
+            await Printers.PrintCustomerReceiptAsync(Id, receiptOrders, given.Value, change.Value);
+        }
+
         given = null;
         await LoadTableData();
     }

@@ -241,6 +241,9 @@ if (configuredPort is > 0 and < 65536)
 
 var app = builder.Build();
 
+// Ausstehende Datenbank-Wiederherstellung (aus Einstellungen) vor DB-Zugriff anwenden
+app.Services.GetRequiredService<DatabaseBackupService>().ApplyPendingRestore();
+
 using (var scope = app.Services.CreateScope())
 {
     var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<OrderDbContext>>();

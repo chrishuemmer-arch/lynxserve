@@ -260,6 +260,59 @@ public class PrinterService(IDbContextFactory<OrderDbContext> dbFactory, ILogger
         return await SendAsync(endpoint, BuildCancellationSlip(tableNumber, orders), "Storno-Bon");
     }
 
+    public async Task<bool> PrintCustomerReceiptAsync(int tableNumber, IReadOnlyList<Order> orders, decimal given, decimal change)
+    {
+        var endpoint = await GetCounterEndpointAsync();
+        if (!endpoint.IsConfigured || orders.Count == 0)
+        {
+            return false;
+        }
+
+        return await SendAsync(endpoint, BuildCustomerReceiptSlip(tableNumber, orders, given, change), "Kundenbon");
+    }
+
+    private static byte[] BuildCustomerReceiptSlip(int tableNumber, IReadOnlyList<Order> orders, decimal given, decimal change)
+    {
+        var builder = new SlipBuilder();
+        builder.FeedLines(2);
+        builder.CenterBold("       LYNXSERVE");
+        builder.CenterBold($"       {(tableNumber == 0 ? "THEKE" : $"TISCH {tableNumber}")}");
+        builder.Center(DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
+        builder.Rule();
+        builder.LeftAlign();
+
+        var groups = orders.GroupBy(order => new { order.ProductName, order.OptionsText, order.Note })
+            .Select(g => new
+            {
+                g.Key,
+                Quantity = g.Sum(o => o.Quantity),
+                Total = g.Sum(o => o.UnitPrice * o.Quantity)
+            });
+
+        foreach (var group in groups)
+        {
+            var name = group.Quantity > 1 ? $"{group.Quantity}x {group.Key.ProductName}" : group.Key.ProductName;
+            builder.Line($"  {name,-28} {group.Total,8:C}");
+            if (!string.IsNullOrWhiteSpace(group.Key.OptionsText))
+            {
+                builder.Line($"     {group.Key.OptionsText}");
+            }
+            if (!string.IsNullOrWhiteSpace(group.Key.Note))
+            {
+                builder.Line($"     W: {group.Key.Note}");
+            }
+        }
+
+        var total = groups.Sum(g => g.Total);
+        builder.Rule();
+        builder.Line($"  {"SUMME",-28} {total,8:C}");
+        builder.Line($"  {"Gegeben",-28} {given,8:C}");
+        builder.Line($"  {"Rückgeld",-28} {change,8:C}");
+        builder.FeedLines(3);
+        builder.Finish();
+        return builder.ToArray();
+    }
+
     public async Task<bool> PrintReadySlipAsync(Order order)
     {
         var endpoint = await GetKitchenEndpointAsync();

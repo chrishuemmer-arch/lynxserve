@@ -238,4 +238,25 @@ public class AppSettingsService(IDbContextFactory<OrderDbContext> dbFactory)
         settings.EnableOrderReadySound = enabled;
         await db.SaveChangesAsync();
     }
+
+    public async Task<bool> GetPrintCustomerReceiptAsync()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var settings = await db.AdminSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Id == SettingsId);
+        return settings?.PrintCustomerReceipt ?? false;
+    }
+
+    public async Task SetPrintCustomerReceiptAsync(bool enabled)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var settings = await db.AdminSettings.FindAsync(SettingsId);
+        if (settings is null)
+        {
+            settings = new AdminSettings { Id = SettingsId, AdminPinHash = string.Empty };
+            db.AdminSettings.Add(settings);
+        }
+
+        settings.PrintCustomerReceipt = enabled;
+        await db.SaveChangesAsync();
+    }
 }

@@ -6,6 +6,7 @@
 @inject IJSRuntime JS
 @inject UpdateCheckService UpdateCheck
 @inject ToastService ToastService
+@inject DatabaseBackupService BackupService
 
 <PageTitle>Einstellungen - LynxServe</PageTitle>
 
@@ -154,6 +155,13 @@
                     Nur zuständiger Kellner (oder Admin) darf Tisch abschließen
                 </label>
             </div>
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="printCustomerReceipt" @bind="printCustomerReceipt"
+                       @bind:after="SavePrintCustomerReceiptAsync" />
+                <label class="form-check-label" for="printCustomerReceipt">
+                    Kundenbon nach Zahlung automatisch drucken (Thekendrucker)
+                </label>
+            </div>
             @if (!string.IsNullOrEmpty(displayMessage))
             {
                 <div class="alert @(displayOk ? "alert-success" : "alert-danger") py-2 mt-2 mb-0">@displayMessage</div>
@@ -173,6 +181,48 @@
                     <span class="small @(companyOk ? "text-success" : "text-danger")">@companyMessage</span>
                 }
             </div>
+        </div></div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100"><div class="card-body">
+            <h5 class="card-title">Datensicherung</h5>
+            <p class="text-muted small">Tägliche automatische Backups. Wiederherstellung erfolgt beim nächsten App-Start.</p>
+            @if (backups.Count == 0)
+            {
+                <p class="text-muted small mb-0">Keine Backups vorhanden.</p>
+            }
+            else
+            {
+                <div class="table-responsive" style="max-height: 220px; overflow-y: auto;">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead><tr><th>Datum</th><th>Größe</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var backup in backups.Take(10))
+                            {
+                                <tr>
+                                    <td>@backup.CreatedAt.ToString("dd.MM.yyyy HH:mm")</td>
+                                    <td>@((backup.SizeBytes / 1024.0).ToString("F0")) KB</td>
+                                    <td class="text-end">
+                                        @if (confirmRestoreBackup == backup.FileName)
+                                        {
+                                            <button class="btn btn-sm btn-danger" @onclick="() => RestoreBackup(backup.FileName)">Wirklich?</button>
+                                            <button class="btn btn-sm btn-secondary" @onclick="() => confirmRestoreBackup = null">Abbrechen</button>
+                                        }
+                                        else
+                                        {
+                                            <button class="btn btn-sm btn-outline-warning" @onclick="() => confirmRestoreBackup = backup.FileName">Wiederherstellen</button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (!string.IsNullOrEmpty(backupMessage))
+                {
+                    <div class="alert @(backupOk ? "alert-success" : "alert-danger") py-2 mt-2 mb-0">@backupMessage</div>
+                }
+            }
         </div></div>
     </div>
     <div class="col-lg-6">
@@ -300,6 +350,7 @@
     private bool showCounterButton;
     private bool showOwnerColor;
     private bool restrictClose;
+    private bool printCustomerReceipt;
     private string? companyColor = "#0d6efd";
     private bool companyOk;
     private string? companyMessage;
@@ -318,6 +369,10 @@
     private bool updateInstalling;
     private bool updateOk;
     private string? updateMessage;
+    private List<BackupInfo> backups = [];
+    private string? confirmRestoreBackup;
+    private bool backupOk;
+    private string? backupMessage;
 
     private async Task InstallUpdate()
     {
@@ -362,6 +417,7 @@
         showCounterButton = await AppSettings.GetShowCounterButtonAsync();
         showOwnerColor = await AppSettings.GetShowTableOwnerColorAsync();
         restrictClose = await AppSettings.GetRestrictTableCloseToOwnerAsync();
+        printCustomerReceipt = await AppSettings.GetPrintCustomerReceiptAsync();
         companyColor = await AppSettings.GetCompanyColorAsync() ?? "#0d6efd";
         kitchenSlipLargeFont = await AppSettings.GetKitchenSlipLargeFontAsync();
         var extraMargin = await AppSettings.GetKitchenSlipReadyExtraMarginAsync();
@@ -371,6 +427,23 @@
         activeUrls = BuildReachableUrls(Config["urls"]);
         savedKitchen = FormatEndpoint(kitchenIp, kitchenPort);
         savedCounter = FormatEndpoint(counterIp, counterPort);
+        backups = BackupService.GetBackups();
+    }
+
+    private void RestoreBackup(string backupFileName)
+    {
+        if (BackupService.RequestRestore(backupFileName))
+        {
+            backupOk = true;
+            backupMessage = "Wiederherstellung geplant. Bitte App neu starten – die Sicherung wird beim Start geladen.";
+            confirmRestoreBackup = null;
+            backups = BackupService.GetBackups();
+        }
+        else
+        {
+            backupOk = false;
+            backupMessage = "Wiederherstellung fehlgeschlagen.";
+        }
     }
 
     private void OnUpdateChanged()
@@ -512,6 +585,22 @@
         try
         {
             await AppSettings.SetRestrictTableCloseToOwnerAsync(restrictClose);
+            displayOk = true;
+            displayMessage = "Gespeichert.";
+        }
+        catch
+        {
+            displayOk = false;
+            displayMessage = "Speichern fehlgeschlagen.";
+        }
+    }
+
+    private async Task SavePrintCustomerReceiptAsync()
+    {
+        displayMessage = null;
+        try
+        {
+            await AppSettings.SetPrintCustomerReceiptAsync(printCustomerReceipt);
             displayOk = true;
             displayMessage = "Gespeichert.";
         }

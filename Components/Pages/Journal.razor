@@ -54,6 +54,55 @@ else
         </div>
     </div>
 
+    @if (summary.ByUser.Count > 0)
+    {
+        <div class="card mb-4">
+            <div class="card-body">
+                <h5 class="card-title">Aufschlüsselung nach Kellner</h5>
+                <table class="table table-sm table-striped">
+                    <thead>
+                        <tr>
+                            <th>Kellner</th>
+                            <th class="text-end">Zahlungen</th>
+                            <th class="text-end">Trinkgeld</th>
+                            <th class="text-end">Stornierungen</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var user in summary.ByUser)
+                        {
+                            <tr>
+                                <td>@user.UserName</td>
+                                <td class="text-end">@user.PaymentTotal.ToString("C")</td>
+                                <td class="text-end">@user.TipTotal.ToString("C")</td>
+                                <td class="text-end">@user.CancellationTotal.ToString("C")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <h5 class="card-title">Tagesabschluss-Checkliste</h5>
+            <p class="text-muted small mb-2">Hilfe beim Abschluss – Häkchen nur zur Erinnerung, keine Pflicht.</p>
+            <div class="row g-2">
+                @foreach (var (item, index) in checklistItems.Select((v, i) => (v, i)))
+                {
+                    <div class="col-md-6">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="checklist-@index" @bind="checklistChecked[index]" />
+                            <label class="form-check-label" for="checklist-@index">@item</label>
+                        </div>
+                    </div>
+                }
+            </div>
+            <button class="btn btn-sm btn-outline-secondary mt-2" @onclick="ResetChecklist">Zurücksetzen</button>
+        </div>
+    </div>
+
     <div class="d-flex gap-2">
         <button class="btn btn-outline-primary" @onclick="LoadSummary">X-Bericht aktualisieren</button>
         @if (!confirmZ)
@@ -233,6 +282,22 @@ else
     private bool confirmZ;
     private List<JournalEntry>? entries;
     private List<UserCashBalance>? cashBalances;
+    private static readonly string[] checklistItems = [
+        "Offene Bestellungen geprüft",
+        "Unbezahlte Tische geklärt",
+        "Kasse physisch gezählt",
+        "Z-Bericht erstellt",
+        "Tagesabschluss dokumentiert"
+    ];
+    private readonly bool[] checklistChecked = new bool[checklistItems.Length];
+
+    private void ResetChecklist()
+    {
+        for (var i = 0; i < checklistChecked.Length; i++)
+        {
+            checklistChecked[i] = false;
+        }
+    }
     private List<AppUser> users = [];
     private int? editingEntryId;
     private decimal editAmount;

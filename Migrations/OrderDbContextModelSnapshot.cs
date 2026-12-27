@@ -60,6 +60,9 @@ namespace LynxServe.Migrations
                     b.Property<int?>("Port")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("PrintCustomerReceipt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool?>("RestrictTableCloseToOwner")
                         .HasColumnType("INTEGER");
 

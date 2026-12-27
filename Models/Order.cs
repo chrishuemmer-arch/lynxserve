@@ -160,4 +160,13 @@ public class JournalSummary
     public decimal TipTotal { get; set; }
     public int PaymentCount { get; set; }
     public decimal CancellationTotal { get; set; }
+    public List<WaiterBreakdown> ByUser { get; set; } = [];
+}
+
+public class WaiterBreakdown
+{
+    public string UserName { get; set; } = string.Empty;
+    public decimal PaymentTotal { get; set; }
+    public decimal TipTotal { get; set; }
+    public decimal CancellationTotal { get; set; }
 }

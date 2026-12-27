@@ -18,6 +18,22 @@ public class JournalService(IDbContextFactory<OrderDbContext> dbFactory)
             .Where(entry => lastClosure == null || entry.CreatedAt > lastClosure)
             .ToListAsync();
 
+        // Kellner-Aufschlüsselung
+        var userIds = entries.Where(e => e.CreatedByUserId.HasValue).Select(e => e.CreatedByUserId!.Value).Distinct().ToList();
+        var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name);
+        var byUser = entries
+            .Where(e => e.CreatedByUserId.HasValue)
+            .GroupBy(e => e.CreatedByUserId!.Value)
+            .Select(g => new WaiterBreakdown
+            {
+                UserName = users.TryGetValue(g.Key, out var name) ? name : $"Benutzer {g.Key}",
+                PaymentTotal = g.Where(e => e.Type == JournalEntryType.Zahlung).Sum(e => e.Amount),
+                TipTotal = g.Where(e => e.Type == JournalEntryType.Trinkgeld).Sum(e => e.Amount),
+                CancellationTotal = g.Where(e => e.Type == JournalEntryType.Stornierung).Sum(e => e.Amount)
+            })
+            .OrderByDescending(w => w.PaymentTotal)
+            .ToList();
+
         return new JournalSummary
         {
             From = lastClosure,
@@ -30,7 +46,8 @@ public class JournalService(IDbContextFactory<OrderDbContext> dbFactory)
             PaymentCount = entries.Count(entry => entry.Type == JournalEntryType.Zahlung),
             CancellationTotal = entries
                 .Where(entry => entry.Type == JournalEntryType.Stornierung)
-                .Sum(entry => entry.Amount)
+                .Sum(entry => entry.Amount),
+            ByUser = byUser
         };
     }
 

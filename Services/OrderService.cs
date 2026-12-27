@@ -262,7 +262,7 @@ public class OrderService(
         statusNotifier.NotifyChanged();
     }
 
-    public async Task CancelTableAsync(int tableNumber)
+    public async Task CancelTableAsync(int tableNumber, string? cancellationReason = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync();
         var orders = await db.Orders
@@ -299,7 +299,7 @@ public class OrderService(
             }
             order.Status = OrderStatus.Storniert;
             order.CancelledAt = DateTime.Now;
-            order.CancellationReason = "Tisch storniert";
+            order.CancellationReason = cancellationReason ?? "Tisch storniert";
             db.JournalEntries.Add(new JournalEntry
             {
                 TableNumber = tableNumber,
@@ -471,7 +471,7 @@ public class OrderService(
             .ToListAsync();
     }
 
-    public async Task CancelOneAsync(int tableNumber, int orderId)
+    public async Task CancelOneAsync(int tableNumber, int orderId, string? cancellationReason = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync();
         var order = await db.Orders
@@ -500,7 +500,11 @@ public class OrderService(
         order.CancelledAt = DateTime.Now;
         if (wasCompleted)
         {
-            order.CancellationReason = "Gast gegangen";
+            order.CancellationReason = cancellationReason ?? "Gast gegangen";
+        }
+        else if (cancellationReason is not null)
+        {
+            order.CancellationReason = cancellationReason;
         }
         else if (order.StockReserved && order.ProductId.HasValue)
         {

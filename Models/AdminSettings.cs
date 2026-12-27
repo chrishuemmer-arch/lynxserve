@@ -19,5 +19,6 @@ public class AdminSettings
     public bool? KitchenSlipReadyExtraMargin { get; set; }
     public decimal? MaxCashPerWaiter { get; set; }
     public bool? EnableOrderReadySound { get; set; }
+    public bool? PrintCustomerReceipt { get; set; }
     public string? HardwareId { get; set; }
 }
