@@ -101,8 +101,8 @@ JlPEnBGqH3I95tNpVhZrzEIeP2l9rLJCOFNTNjU2myzi/SLIjQn2Lc2Uwm3ekCcy
             return false;
         }
 
-        // Check if hardware matches
-        if (storedHardware != hardwareId)
+        // Check if hardware matches (case-insensitive - hex IDs)
+        if (!string.Equals(storedHardware, hardwareId, StringComparison.OrdinalIgnoreCase))
         {
             #if DEBUG
             Console.WriteLine("[LicenseService] Hardware mismatch");
@@ -110,6 +110,9 @@ JlPEnBGqH3I95tNpVhZrzEIeP2l9rLJCOFNTNjU2myzi/SLIjQn2Lc2Uwm3ekCcy
             return false;
         }
 
+        // Immer persistieren - auch beim Ersetzen einer alten/ungueltigen Lizenz,
+        // sonst geht der neue Key beim naechsten Start verloren
+        StoreLicense(licenseKey, hardwareId);
         LicenseKey = licenseKey;
         HardwareId = hardwareId;
         IsLicensed = true;
@@ -126,7 +129,7 @@ JlPEnBGqH3I95tNpVhZrzEIeP2l9rLJCOFNTNjU2myzi/SLIjQn2Lc2Uwm3ekCcy
             return false;
         }
 
-        if (storedHardware != hardwareId)
+        if (!string.Equals(storedHardware, hardwareId, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -151,6 +154,9 @@ JlPEnBGqH3I95tNpVhZrzEIeP2l9rLJCOFNTNjU2myzi/SLIjQn2Lc2Uwm3ekCcy
     {
         if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(hardwareId))
             return false;
+
+        // Hardware-ID ist Hex - case-insensitive behandeln
+        hardwareId = hardwareId.Trim().ToUpperInvariant();
 
         // Revoked licenses are rejected
         if (GetRevokedKeys().Contains(key))
@@ -203,6 +209,7 @@ JlPEnBGqH3I95tNpVhZrzEIeP2l9rLJCOFNTNjU2myzi/SLIjQn2Lc2Uwm3ekCcy
 
     public static string GenerateLicenseKey(string hardwareId, string privateKeyPem, string expiryPart = "PERM")
     {
+        hardwareId = hardwareId?.Trim().ToUpperInvariant() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(hardwareId) || string.IsNullOrWhiteSpace(privateKeyPem))
             throw new ArgumentException("Hardware ID and private key are required");
 
