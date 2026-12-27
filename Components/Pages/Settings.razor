@@ -248,6 +248,21 @@
                     @(UpdateCheck.IsChecking ? "Prüfe auf Updates..." : "Sie verwenden die neueste Version.")
                 </p>
             }
+            <hr class="my-2" />
+            <div class="small text-muted">
+                <div>Letzter Check: @(UpdateCheck.LastCheck?.ToString("dd.MM.yyyy HH:mm") ?? "noch nicht")</div>
+                @if (!string.IsNullOrEmpty(UpdateCheck.LastError))
+                {
+                    <div class="text-danger">Fehler: @UpdateCheck.LastError</div>
+                }
+                else if (UpdateCheck.LastCheck is not null)
+                {
+                    <div class="text-success">Letzter Check erfolgreich</div>
+                }
+            </div>
+            <button class="btn btn-sm btn-outline-secondary mt-2" @onclick="CheckNow" disabled="@UpdateCheck.IsChecking">
+                @(UpdateCheck.IsChecking ? "Prüfe..." : "Jetzt prüfen")
+            </button>
         </div></div>
     </div>
     <div class="col-12">
@@ -373,6 +388,12 @@
     private string? confirmRestoreBackup;
     private bool backupOk;
     private string? backupMessage;
+
+    private async Task CheckNow()
+    {
+        await UpdateCheck.CheckAsync();
+        StateHasChanged();
+    }
 
     private async Task InstallUpdate()
     {

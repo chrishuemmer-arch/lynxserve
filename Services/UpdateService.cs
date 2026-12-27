@@ -9,6 +9,9 @@ public class UpdateService
     private const string GitHubRepo = "chrishuemmer-arch/lynxserve";
     private const string ApiUrl = $"https://api.github.com/repos/{GitHubRepo}/releases/latest";
 
+    /// <summary>Letzter Fehler beim Update-Check (für Diagnose in der UI).</summary>
+    public string? LastError { get; private set; }
+
     public UpdateService()
     {
         _httpClient = new HttpClient
@@ -20,29 +23,39 @@ public class UpdateService
 
     public async Task<UpdateInfo?> CheckForUpdateAsync()
     {
+        LastError = null;
         try
         {
             var response = await _httpClient.GetAsync(ApiUrl);
-            
+
             if (!response.IsSuccessStatusCode)
+            {
+                LastError = $"GitHub antwortet mit HTTP {(int)response.StatusCode}";
                 return null;
+            }
 
             var content = await response.Content.ReadAsStringAsync();
             var release = JsonSerializer.Deserialize<GitHubRelease>(content);
-            
+
             if (release is null || release.Assets.Count == 0)
+            {
+                LastError = "Keine Release-Assets gefunden";
                 return null;
+            }
 
             // Find the setup exe
-            var setupAsset = release.Assets.FirstOrDefault(a => 
+            var setupAsset = release.Assets.FirstOrDefault(a =>
                 a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
-            
+
             if (setupAsset is null)
+            {
+                LastError = "Kein Setup-EXE im Release";
                 return null;
+            }
 
             var currentVersion = GetCurrentVersion();
             var latestVersion = release.TagName.TrimStart('v');
-            
+
             if (IsNewerVersion(latestVersion, currentVersion))
             {
                 return new UpdateInfo
@@ -56,9 +69,10 @@ public class UpdateService
 
             return null;
         }
-        catch
+        catch (Exception ex)
         {
-            // GitHub nicht erreichbar - still ignorieren
+            // GitHub nicht erreichbar - Fehler für Diagnose speichern
+            LastError = $"{ex.GetType().Name}: {ex.Message}";
             return null;
         }
     }
@@ -68,14 +82,19 @@ public class UpdateService
         try
         {
             var response = await _httpClient.GetAsync(updateInfo.DownloadUrl);
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+            {
+                LastError = $"Download fehlgeschlagen: HTTP {(int)response.StatusCode}";
+                return false;
+            }
 
             var content = await response.Content.ReadAsByteArrayAsync();
             await File.WriteAllBytesAsync(downloadPath, content);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            LastError = $"Download-Fehler: {ex.GetType().Name}: {ex.Message}";
             return false;
         }
     }

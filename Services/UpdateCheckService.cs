@@ -17,6 +17,7 @@ public class UpdateCheckService : BackgroundService
     public UpdateInfo? AvailableUpdate { get; private set; }
     public bool IsChecking { get; private set; }
     public DateTime? LastCheck { get; private set; }
+    public string? LastError => _updateService.LastError;
     public event Action? UpdateAvailableChanged;
 
     public UpdateCheckService(UpdateService updateService, ILogger<UpdateCheckService> logger)
