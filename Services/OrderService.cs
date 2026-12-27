@@ -274,6 +274,13 @@ public class OrderService(
 
         foreach (var order in orders)
         {
+            if (order.Status == OrderStatus.Entwurf)
+            {
+                // Entwurf (noch nicht abgeschickt) wird verworfen, nicht storniert
+                db.Orders.Remove(order);
+                continue;
+            }
+
             if (order.StockReserved && order.ProductId.HasValue)
             {
                 var product = await db.Products.FindAsync(order.ProductId.Value);
@@ -290,19 +297,15 @@ public class OrderService(
                     }
                 }
             }
-            var wasSent = order.Status != OrderStatus.Entwurf;
             order.Status = OrderStatus.Storniert;
             order.CancelledAt = DateTime.Now;
             order.CancellationReason = "Tisch storniert";
-            if (wasSent)
+            db.JournalEntries.Add(new JournalEntry
             {
-                db.JournalEntries.Add(new JournalEntry
-                {
-                    TableNumber = tableNumber,
-                    Type = JournalEntryType.Stornierung,
-                    Amount = order.UnitPrice * order.Quantity
-                });
-            }
+                TableNumber = tableNumber,
+                Type = JournalEntryType.Stornierung,
+                Amount = order.UnitPrice * order.Quantity
+            });
         }
 
         var payment = await db.TablePayments
@@ -482,8 +485,17 @@ public class OrderService(
             return;
         }
 
+        if (order.Status == OrderStatus.Entwurf)
+        {
+            // Entwurf (noch nicht abgeschickt) wird verworfen, nicht storniert
+            db.Orders.Remove(order);
+            await db.SaveChangesAsync();
+            statusNotifier.NotifyChanged();
+            catalogNotifier.NotifyChanged();
+            return;
+        }
+
         var wasCompleted = order.Status == OrderStatus.Erledigt;
-        var wasSent = order.Status != OrderStatus.Entwurf;
         order.Status = OrderStatus.Storniert;
         order.CancelledAt = DateTime.Now;
         if (wasCompleted)
@@ -507,15 +519,12 @@ public class OrderService(
             }
         }
 
-        if (wasSent)
+        db.JournalEntries.Add(new JournalEntry
         {
-            db.JournalEntries.Add(new JournalEntry
-            {
-                TableNumber = tableNumber,
-                Type = JournalEntryType.Stornierung,
-                Amount = order.UnitPrice * order.Quantity
-            });
-        }
+            TableNumber = tableNumber,
+            Type = JournalEntryType.Stornierung,
+            Amount = order.UnitPrice * order.Quantity
+        });
         await db.SaveChangesAsync();
         statusNotifier.NotifyChanged();
         catalogNotifier.NotifyChanged();
