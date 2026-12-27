@@ -240,6 +240,12 @@ else
                     {
                         @message
                     }
+                    @if (lastReceiptOrders is { Count: > 0 })
+                    {
+                        <button class="btn btn-sm btn-outline-primary mt-2 d-block" @onclick="PrintLastReceipt" disabled="@isPrintingReceipt">
+                            @(isPrintingReceipt ? "Drucke..." : "Kundenbon drucken")
+                        </button>
+                    }
                 </p>
             }
 
@@ -409,6 +415,10 @@ else
     private decimal? paymentAmount;
     private decimal? lateTip;
     private bool showLateTip;
+    private List<Order>? lastReceiptOrders;
+    private decimal? lastReceiptGiven;
+    private decimal? lastReceiptChange;
+    private bool isPrintingReceipt;
     private readonly HashSet<int> selectedOrderIds = [];
     private bool confirmCancelTable;
     private int? confirmLossCancellationId;
@@ -556,9 +566,15 @@ else
         }
 
         message = $"Anteil bezahlt. Rückgeld: {result.Change:C}.";
-        if (selectedOrders.Count > 0 && await AppSettings.GetPrintCustomerReceiptAsync())
+        if (selectedOrders.Count > 0)
         {
-            await Printers.PrintCustomerReceiptAsync(Id, selectedOrders, given.Value, result.Change);
+            lastReceiptOrders = selectedOrders;
+            lastReceiptGiven = given.Value;
+            lastReceiptChange = result.Change;
+            if (await AppSettings.GetPrintCustomerReceiptAsync())
+            {
+                await Printers.PrintCustomerReceiptAsync(Id, selectedOrders, given.Value, result.Change);
+            }
         }
         selectedOrderIds.Clear();
         given = null;
@@ -842,13 +858,45 @@ else
             ? $"Zahlung abgeschlossen. Rückgeld: {change.Value:C}."
             : "Teilzahlung gebucht. Der verbleibende Betrag bleibt offen.";
 
-        if (change.HasValue && receiptOrders.Count > 0 && await AppSettings.GetPrintCustomerReceiptAsync())
+        if (change.HasValue && receiptOrders.Count > 0)
         {
-            await Printers.PrintCustomerReceiptAsync(Id, receiptOrders, given.Value, change.Value);
+            lastReceiptOrders = receiptOrders;
+            lastReceiptGiven = given.Value;
+            lastReceiptChange = change.Value;
+            if (await AppSettings.GetPrintCustomerReceiptAsync())
+            {
+                await Printers.PrintCustomerReceiptAsync(Id, receiptOrders, given.Value, change.Value);
+            }
+        }
+        else
+        {
+            lastReceiptOrders = null;
         }
 
         given = null;
         await LoadTableData();
+    }
+
+    private async Task PrintLastReceipt()
+    {
+        if (lastReceiptOrders is not { Count: > 0 } || lastReceiptGiven is null || lastReceiptChange is null || isPrintingReceipt)
+        {
+            return;
+        }
+
+        isPrintingReceipt = true;
+        try
+        {
+            var ok = await Printers.PrintCustomerReceiptAsync(Id, lastReceiptOrders, lastReceiptGiven.Value, lastReceiptChange.Value);
+            if (!ok)
+            {
+                Toast.Show("Kundenbon konnte nicht gedruckt werden. Bitte Drucker prüfen.", "danger");
+            }
+        }
+        finally
+        {
+            isPrintingReceipt = false;
+        }
     }
 
     private async Task LoadTableData()
