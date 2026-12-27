@@ -234,9 +234,17 @@ h1:focus {
 }
 
 .splash-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 7.5rem;
+    height: 7.5rem;
     margin-bottom: 1rem;
-    font-size: 7rem;
+    font-size: 4rem;
     line-height: 1;
+    background: #8080fe;
+    border-radius: 1.5rem;
+    box-shadow: 0 8px 24px rgba(128, 128, 254, 0.35);
 }
 
 .splash-start-button {
